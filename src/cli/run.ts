@@ -12,6 +12,7 @@ import { parseCli, scanOptions, helpFor, commandName, validateCli } from "./args
 import { printScans, printFindings, printScan, safe } from "./display";
 
 import { startScanProgress } from "./scan-progress";
+import { runPentestCli } from "./pentest";
 import { Docker, type DockerStatus } from "../harnesses/pentest/docker";
 import { DOCKER_INSTALL_URL } from "../shared/pentest";
 import { version } from "../../package.json";
@@ -83,6 +84,13 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
       console.log(`Restarted the dashboard: ${started.url}`);
     } else if (now.state === "unmanaged") console.log("Restart the dashboard to use the new version.");
     return;
+  }
+  if (command === "pentest") {
+    try {
+      return await runPentestCli(workspace, values, positionals, json);
+    } finally {
+      await workspace.shutdown();
+    }
   }
   if (command === "scan" || command === "resume") {
     await prepare();

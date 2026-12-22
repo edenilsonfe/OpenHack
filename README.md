@@ -38,6 +38,30 @@ To select a version or installation directory:
 curl -fsSL https://install.openhack.com | sh -s -- --version 2.1.1 --install-dir "$HOME/.local/bin"
 ```
 
+### Run with Docker Compose
+
+To run the project from source in Docker (dashboard, CLI and embedded pentest engine), use the
+Compose stack at the repository root:
+
+```sh
+docker compose up -d --build
+```
+
+Open **http://127.0.0.1:6969**. Put projects to scan in `./projects` (mounted read-only at
+`/workspace`), or copy `.env.example` to `.env` and set `OPENHACK_PROJECTS_DIR`. The Compose file
+mounts `/var/run/docker.sock` so the **Pentests** tab can start its sandbox containers, and keeps
+data in the `openhack_data` volume. CLI commands can be run in the same container, for example:
+
+```sh
+docker compose exec openhack openhack pentest --help
+docker compose run --rm openhack pentest run <pentest-id> --confirm-authorized
+```
+
+The optional `opencode-proxy` service (OpenAI-compatible bridge to OpenCode Go) is behind the
+`opencode` profile: `docker compose --profile opencode up -d --build`. Configure it in
+**Settings → Provider** with base URL `http://host.docker.internal:4000/v1` (use
+`http://opencode-proxy:4000/v1` for source scans only). See `.env.example` for all options.
+
 **Release status:** [v2.1.1 is available](https://github.com/openhackai/OpenHack/releases/tag/v2.1.1) for macOS and Linux. Both macOS builds are Developer ID signed and Apple notarized. Windows downloads are deferred until publisher signing is ready. Earlier releases use the previous harness and are not installed by this script.
 
 To install manually, use the standalone downloads on [GitHub Releases](https://github.com/openhackai/OpenHack/releases). Choose the archive matching your operating system and processor:
@@ -145,7 +169,9 @@ A scan with useful results and unfinished work is marked **Partial**. Its findin
 
 A pentest tests a running web app from the outside, as an attacker would, inside a Docker sandbox whose only exit is a proxy that allows the hosts in scope. It maps the app, tests it, has each finding validated independently, and writes and runs a proof of concept for each one.
 
-Every request a pentest sends carries the header `X-OpenHack-Engagement: <the pentest's ID>`, so the owner of a target can recognise the test's traffic and block it. The ID is the one in the pentest's address in the dashboard. The proxy sets the header on plain HTTP; inside HTTPS the sandbox's own tools (curl, Python, ffuf, sqlmap, the browser) send it. In the browser this makes cross-origin requests ask the other origin's permission first, as any custom header does.
+Every request a pentest sends carries the header `X-OpenHack-Engagement: <the pentest's ID>`, so the owner of a target can recognise the test's traffic and block it. The ID is the one in the pentest's address in the dashboard. The proxy sets the header on plain HTTP and, when it intercepts HTTPS with its per-run CA, on HTTPS requests too; otherwise the sandbox's own tools (curl, Python, ffuf, sqlmap, the browser) send it inside HTTPS. In the browser this makes cross-origin requests ask the other origin's permission first, as any custom header does.
+
+Pentests map the app with a mechanical probe (links, scripts and source maps, a rendered pass in headless Chromium, robots/sitemaps, OpenAPI and GraphQL descriptions with an OpenAPI request-plan file, forms and parameters, wordlists, and a signed-in crawl with the supplied test accounts). The tester gets helper tools in the sandbox for session lifecycle (login, registration with inbox verification, refresh, tenant provisioning, object factory, identity matrices), deterministic CORS/redirect/SQLi/IDOR/JWT/WebSocket checks, OpenAPI-plan smoke requests, and headless-browser XSS checks. Proof-of-concept scripts run repeatedly, must cover every affected endpoint and produce a HAR metadata record; coverage is tracked by default and carried into resumed runs together with the mapped graph. An optional out-of-band callback collector (`PH4_OAST_LISTEN`, `PH4_OAST_BASE_URL`) can record blind callbacks on the host.
 
 Only test systems you are authorized to test. Each engagement records who authorized it, and the dashboard asks you to confirm again when the target or scope changes.
 
@@ -165,6 +191,25 @@ Many apps send a code or a link by email before a new account can sign in. To te
 Signing in is optional, and nothing else in OpenHack needs it. Without it, pentests run as before and skip flows that need email. When signed in, the only things sent to OpenHack are the request for addresses (how many, and a label made from the target's host name) and the checks for new mail. Mail sent to those addresses is received by OpenHack and deleted after seven days. Your source code, findings, reports and model keys stay on your machine. Sign out in the same place; the sign-in is stored in `account.json` in the workspace, readable only by you.
 
 Each engagement sets a time limit and a spend limit; a run stops at whichever comes first. The spend limit needs the model's price: Morph publishes its prices, and OpenAI prices are in `src/harnesses/pentest/engine/prices.json`. For other models only the time limit applies, and the Pentests page says so. Test-account passwords stay in the engagement file, are never returned by the dashboard API, and leave the host's disk as soon as they are handed to the engine's container.
+
+### Command line (OpenHack CLI)
+
+Besides the dashboard, the OpenHack CLI can create, start and follow pentests, which is
+useful in CI (all start/resume actions require `--confirm-authorized`):
+
+```sh
+openhack pentest create --config engagement.json --confirm-authorized
+openhack pentest run <pentest-id> --confirm-authorized --fail-on high --baseline previous --json
+openhack pentest report <pentest-id> <run-id> --sarif
+openhack pentest diff <pentest-id> <run-id> --json
+openhack pentest resume <pentest-id> <run-id> --confirm-authorized
+```
+
+`--config` accepts both the dashboard's camelCase engagement input and the engine's
+snake_case engagement file. `--dry-run` prints the consent summary and validates the input
+without sending traffic. Exit codes: `0` complete, `1` failed/invalid, `2` a finding meets
+`--fail-on`, `130` cancelled. The CLI reuses the same local pentest service, consent record
+and engine launcher as the dashboard.
 
 ## Terminal commands
 
@@ -198,7 +243,8 @@ openhack version
 openhack help scan
 ```
 
-Pentests are started and followed in the dashboard.
+Pentests are started and followed in the dashboard, or from a terminal with `openhack pentest`
+(see [Command line](#command-line-openhack-cli)).
 
 `scans` and `findings` default to the current project; pass a directory or `--all` to broaden the scope. The dashboard always shows all projects. Use `openhack help` or `openhack COMMAND --help` for the full command reference.
 

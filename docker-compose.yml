@@ -1,0 +1,65 @@
+services:
+  openhack:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: openhack-local:${OPENHACK_IMAGE_TAG:-source}
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    ports:
+      # Bound to loopback on the host; container port is the socat forwarder.
+      - "127.0.0.1:${OPENHACK_PORT:-6969}:${OPENHACK_PROXY_PORT:-16969}"
+    environment:
+      OPENHACK_HOME: /data
+      OPENHACK_PORT: ${OPENHACK_PORT:-6969}
+      OPENHACK_PROXY_PORT: ${OPENHACK_PROXY_PORT:-16969}
+      OPENHACK_NO_UPDATE_CHECK: ${OPENHACK_NO_UPDATE_CHECK:-1}
+      OPENHACK_TELEMETRY: ${OPENHACK_TELEMETRY:-0}
+      OPENHACK_ACCOUNT: ${OPENHACK_ACCOUNT:-0}
+      # API keys are optional here; they can also be saved in Settings.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      MORPH_API_KEY: ${MORPH_API_KEY:-}
+    extra_hosts:
+      # Lets the container reach local model servers or apps (Ollama, LM Studio...).
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Named volume keeps private files (0600) working on Windows Docker Desktop.
+      - openhack_data:/data
+      # Projects available to code scans (read-only). Override OPENHACK_PROJECTS_DIR.
+      - ${OPENHACK_PROJECTS_DIR:-./projects}:/workspace:ro
+      # Required for the Pentests tab: the engine creates sandbox containers on the host.
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS \"http://127.0.0.1:$${OPENHACK_PORT:-6969}/api/health\" >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  opencode-proxy:
+    # Optional OpenAI-compatible bridge for OpenCode Go:
+    #   docker compose --profile opencode up -d --build
+    profiles: ["opencode"]
+    image: node:22-alpine
+    init: true
+    restart: unless-stopped
+    command: ["node", "/app/proxy.mjs"]
+    ports:
+      - "127.0.0.1:${OPENCODE_PROXY_PORT:-4000}:4000"
+    environment:
+      PORT: 4000
+      UPSTREAM_BASE_URL: ${OPENCODE_UPSTREAM_URL:-https://opencode.ai/inference/go/openai/v1}
+      PROXY_USER_AGENT: ${OPENCODE_USER_AGENT:-Mozilla/2.1.1}
+    volumes:
+      - ./deploy/opencode-proxy/proxy.mjs:/app/proxy.mjs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+
+volumes:
+  openhack_data:

@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { startScanSchema, type StartScanInput } from "../shared/contracts";
 import { safe } from "./display";
 import { DOCKER_INSTALL_URL } from "../shared/pentest";
+import { pentestUsage } from "./pentest";
 
 const providerFlags = ["openai", "anthropic", "codex", "claude-code"] as const;
 export function parseCli(args: string[]) {
@@ -14,6 +15,10 @@ export function parseCli(args: string[]) {
     workers: { type: "string" }, steps: { type: "string" }, reasoning: { type: "string" },
     context: { type: "string" }, diff: { type: "string" }, "max-tokens": { type: "string" }, "fail-on": { type: "string" }, state: { type: "string" },
     severity: { type: "string" },
+    config: { type: "string" }, target: { type: "string" }, name: { type: "string" }, scope: { type: "string" },
+    "authorized-by": { type: "string" }, reference: { type: "string" }, "confirm-authorized": { type: "boolean" },
+    minutes: { type: "string" }, usd: { type: "string" }, poc: { type: "string" }, source: { type: "string" },
+    baseline: { type: "string" }, "include-unproven": { type: "boolean" }, "dry-run": { type: "boolean" },
   } });
 }
 export type CliValues = ReturnType<typeof parseCli>["values"];
@@ -32,8 +37,20 @@ export function scanOptions(values: CliValues): Omit<StartScanInput, "path"> {
   return startScanSchema.omit({ path: true }).parse(options);
 }
 
-const aliases: Record<string, string> = { history: "scans", list: "findings", settings: "config", doctor: "providers" };
+const aliases: Record<string, string> = { history: "scans", list: "findings", settings: "config", doctor: "providers", pentests: "pentest" };
 export const commandName = (name?: string): string | undefined => name === undefined ? undefined : aliases[name] ?? name;
+const pentestActionFlags: Record<string, string[]> = {
+  list: ["json"],
+  show: ["json"],
+  create: ["config", "target", "name", "scope", "authorized-by", "reference", "confirm-authorized", "minutes", "usd", "max-tokens", "poc", "source", "provider", "model", "dry-run", "json"],
+  run: ["config", "target", "name", "scope", "authorized-by", "reference", "confirm-authorized", "minutes", "usd", "max-tokens", "poc", "source", "provider", "model", "dry-run", "json", "sarif", "baseline", "fail-on", "include-unproven"],
+  resume: ["confirm-authorized", "dry-run", "json", "sarif", "fail-on", "baseline", "include-unproven"],
+  stop: ["json"],
+  report: ["json", "sarif", "include-unproven"],
+  diff: ["json", "baseline"],
+};
+const pentestActions = Object.keys(pentestActionFlags);
+const pentestFlags = [...new Set(Object.values(pentestActionFlags).flat())];
 const commands: Record<string, { usage: string; description: string; flags: string[]; min: number; max: number }> = {
   scan: { usage: "scan [directory]", description: "Scan the current directory, or a supplied project path.\n\nProvider: --codex | --claude-code | --openai | --anthropic | --provider ID\nOptions:  --model ID --workers 1..100 --steps 1..30 --diff REF --max-tokens N\n          --reasoning LEVEL --context TEXT --fail-on SEVERITY --json | --sarif\n\nExamples:\n  openhack scan\n  openhack scan --codex\n  openhack scan --claude-code\n  openhack scan --diff main --sarif\n  openhack scan ../project --openai --model gpt-5-mini\n\nProvider shortcuts apply only to this scan; they do not change saved settings.\nExit codes: 0 complete, 1 failed/partial, 2 fail-on threshold, 130 cancelled.", flags: [...providerFlags, "provider", "model", "workers", "steps", "reasoning", "context", "diff", "max-tokens", "fail-on", "json", "sarif"], min: 0, max: 1 },
   dashboard: { usage: "dashboard [start|stop|status]", description: "Without an action, run in the foreground until Ctrl+C.\nstart: start/reuse the background dashboard and open it.\nstop: checkpoint active dashboard scans and stop the server.\nstatus: show whether the dashboard is running.\n\nOptions: --port PORT --no-open (start/foreground) --json (status/stop)", flags: ["port", "no-open", "json"], min: 0, max: 1 },
@@ -46,6 +63,7 @@ const commands: Record<string, { usage: string; description: string; flags: stri
   providers: { usage: "providers [--json]", description: "Check API-key configuration and existing Codex/Claude Code subscription logins.\nSubscription providers use the installed CLI login without extra configuration.\nAlias: doctor.", flags: ["json"], min: 0, max: 0 },
   config: { usage: "config [set <key> <value>] [--json]", description: "Show settings, or set provider, model, workers, steps, reasoning, context, port, maxScanUsd, maxScanTokens, updateCheck or telemetry.\nUse reasoning default to clear an override. updateCheck and telemetry take on or off. Configure API keys in the dashboard\nor with OPENAI_API_KEY / ANTHROPIC_API_KEY. Alias: settings.", flags: ["json"], min: 0, max: 3 },
   docker: { usage: "docker [status] [--json]", description: "Pentests run in a Docker sandbox.\nShows whether Docker is installed and running, and where to get it when it is missing.\nOpenHack does not install Docker for you.", flags: ["json"], min: 0, max: 1 },
+  pentest: { usage: "pentest <list|show|create|run|resume|stop|report|diff> [options]", description: "", flags: pentestFlags, min: 0, max: 5 },
   version: { usage: "version", description: "Print the installed OpenHack version.", flags: [], min: 0, max: 0 },
   update: { usage: "update [check] [--json]", description: "Download the newest OpenHack release, check it against its published checksum, and replace this copy.\nA running background dashboard is restarted on the new version. Refused while a scan or pentest is running.\ncheck: only say whether a newer version exists.\nTurn the automatic check off with: openhack config set updateCheck off", flags: ["json", "port"], min: 0, max: 1 },
 };
@@ -73,11 +91,35 @@ export function validateCli(positionals: string[], values: CliValues): void {
   }
   if (name === "config" && count && (positionals[1] !== "set" || count !== 3)) throw new Error("Use openhack config or openhack config set <key> <value>.");
   if (name === "docker" && positionals[1] !== undefined && positionals[1] !== "status") throw new Error(positionals[1] === "install" ? `OpenHack does not install Docker. Get it from ${DOCKER_INSTALL_URL}, then run openhack docker status.` : "Use openhack docker status.");
+  if (name === "pentest") {
+    const action = positionals[1] ?? "list";
+    const allowed = pentestActionFlags[action];
+    if (!allowed) throw new Error(`Use openhack pentest with one of: ${pentestActions.join(", ")}.`);
+    for (const key of Object.keys(values)) {
+      if (!["home", "help", "version", ...allowed].includes(key)) throw new Error(`--${safe(key)} is not supported for openhack pentest ${action}.`);
+    }
+    const extra = positionals.length - 2;
+    const expected: Record<string, [number, number]> = {
+      list: [0, 0], show: [1, 1], create: [0, 0], run: [0, 1], resume: [2, 2], stop: [2, 2], report: [2, 2], diff: [2, 2],
+    };
+    const [min, max] = expected[action]!;
+    if (extra < min || extra > max) throw new Error(`Usage: openhack pentest ${action}${min === max && min > 0 ? ` <${action === "run" ? "id" : action === "show" || action === "create" ? "pentest-id" : "pentest-id run-id"}>` : " [options]"}`);
+    if (action === "create" && !values.config && !values.target) throw new Error("Give an engagement file with --config FILE or a target with --target URL.");
+    if (action === "run" && extra === 0 && !values.config && !values.target) throw new Error("Give a pentest ID, --config FILE or --target URL.");
+    if (action === "run" && extra === 1 && (values.config || values.target)) throw new Error("Give either a saved pentest ID or --config/--target, not both.");
+    if (action === "run" && extra === 0 && values.provider !== undefined && values.model === undefined) throw new Error("Give --model with --provider.");
+    if (action === "run" && extra === 0 && values.model !== undefined && values.provider === undefined) throw new Error("Give --provider with --model.");
+    if (action !== "create" && action !== "run" && (values["authorized-by"] !== undefined || values.reference !== undefined || values.scope !== undefined || values.name !== undefined || values.target !== undefined || values.config !== undefined || values.poc !== undefined || values.source !== undefined || values.minutes !== undefined || values.usd !== undefined || values["max-tokens"] !== undefined)) {
+      throw new Error(`Engagement options apply to openhack pentest create or run, not ${action}.`);
+    }
+  }
 }
 
 export function helpFor(topic?: string): string {
   if (!topic || topic === "help") return help;
-  const definition = commands[commandName(topic)!];
+  const name = commandName(topic);
+  if (name === "pentest") return `Usage: openhack ${pentestUsage()}\n\nGlobal: --home DIRECTORY --help --version\nData: ~/.openhack (or OPENHACK_HOME)\n`;
+  const definition = commands[name!];
   if (!definition) throw new Error(`Unknown help topic: ${safe(topic)}. Use openhack help.`);
   return `Usage: openhack ${definition.usage}\n\n${definition.description}\n\nGlobal: --home DIRECTORY --help --version\nData: ~/.openhack (or OPENHACK_HOME)\n`;
 }
@@ -98,6 +140,7 @@ Run openhack to open the local dashboard, starting it in the background if neede
   providers                   Check provider availability (alias: doctor)
   config [set <key> <value>]   Show or update settings (alias: settings)
   docker [status]              Check Docker for pentests
+  pentest <action>             Run and automate authorized pentests (list, show, create, run, resume, stop, report, diff)
   update [check]               Update OpenHack to the newest release
   help [command]              Show command-specific help
   version                     Print installed version
@@ -110,6 +153,7 @@ Examples:
   openhack scan --anthropic
   openhack dashboard stop
   openhack help scan
+  openhack pentest run --config engagement.json --confirm-authorized --fail-on high
 
 Scan provider shortcuts override the saved provider for that scan only.
 Use --json on reports and lists for automation. Global: --home DIRECTORY -h -v

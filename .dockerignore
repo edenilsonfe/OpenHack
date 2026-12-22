@@ -1,0 +1,18 @@
+# Build context for the OpenHack app image: keep dependencies, VCS metadata,
+# local data, secrets and Python virtual environments out.
+.git
+.github
+node_modules
+dist
+.env
+.env.*
+!.env.example
+.openhack
+projects
+tests
+src/harnesses/pentest/engine/.venv
+src/harnesses/pentest/engine/.pytest_cache
+src/harnesses/pentest/engine/runs
+**/__pycache__
+**/*.pyc
+*.log

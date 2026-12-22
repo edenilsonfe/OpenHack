@@ -12,3 +12,8 @@ __pycache__/
 .venv/
 *.egg-info/
 src/harnesses/pentest/engine/runs/
+
+# Local folders/artifacts for the Docker Compose setup
+projects/*
+!projects/.gitkeep
+
