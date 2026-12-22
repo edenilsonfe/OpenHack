@@ -84,6 +84,8 @@ export const executionSchema = z.object({
   sourceHash: z.string().optional(), paused: z.boolean(), elapsed: z.number(), cached: z.number(),
   tasks: z.array(agentTaskSchema), events: z.array(agentEventSchema),
   planVersion: z.literal(2).optional(),
+  diffBase: z.string().optional(),
+  diffFiles: z.array(z.string()).optional(),
 });
 export const reportSchema = z.object({
   provider: z.string().refine(v => (providerIds as readonly string[]).includes(v) || isCustomRef(v)).optional(),

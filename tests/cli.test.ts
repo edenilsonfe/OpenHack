@@ -68,6 +68,7 @@ test("ignored options, conflicting providers and extra arguments fail before sca
     ["scans", ".", "--all"],
     ["scans", "--codex"],
     ["resume", "missing", "--codex"],
+    ["resume", "missing", "--diff", "main"],
     ["dashboard", "bad-action"],
     ["dashboard", "stop", "--no-open"],
     ["config", "set", "model", "test", "extra"],

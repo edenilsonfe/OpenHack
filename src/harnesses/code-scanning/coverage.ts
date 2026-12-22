@@ -18,10 +18,10 @@ const MAX_BATCH_CHARS = 32_000;
 const MAX_BATCH_SEGMENTS = 6;
 
 /** Every source character has an assignment. Long files are split, never silently clipped. */
-export function planSource(project: Project): SourceSegment[][] {
+export function planSource(project: Project, includePaths?: ReadonlySet<string>): SourceSegment[][] {
   const batches: SourceSegment[][] = [];
   let batch: SourceSegment[] = [], size = 0;
-  for (const path of orderedPaths(project)) {
+  for (const path of orderedPaths(project).filter(item => !includePaths || includePaths.has(item))) {
     const source = project.files.get(path)!;
     let from = 0;
     do {

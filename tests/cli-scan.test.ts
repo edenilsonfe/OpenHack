@@ -13,6 +13,7 @@ test("provider shortcuts select exactly one provider and preserve explicit scan 
       .toEqual({ provider, model: "test-model", workers: 2 });
   }
   expect(scanOptions(parseCli(["scan"]).values)).toEqual({});
+  expect(scanOptions(parseCli(["scan", "--diff", "origin/main"]).values)).toEqual({ diffBase: "origin/main" });
   expect(() => scanOptions(parseCli(["scan", "--codex", "--claude-code"]).values)).toThrow("Choose one provider");
 });
 

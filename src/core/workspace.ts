@@ -405,9 +405,10 @@ export class LocalWorkspace {
         throw error;
       });
       if (!(await stat(root)).isDirectory()) throw new Error("Scan path must be a directory.");
+      const { diffBase, ...scanFields } = valid;
       const current = await this.getConfiguration();
-      const switched = valid.provider !== undefined && valid.provider !== current.provider;
-      const merged = {...current, ...(switched ? {model: await this.modelFor(valid.provider!, current), reasoning: undefined} : {}), ...valid};
+      const switched = scanFields.provider !== undefined && scanFields.provider !== current.provider;
+      const merged = {...current, ...(switched ? {model: await this.modelFor(scanFields.provider!, current), reasoning: undefined} : {}), ...scanFields};
       this.requireModel(merged.provider, merged.model, merged);
       const settings = settingsSchema.parse({...merged, reasoning: merged.reasoning ?? undefined});
       const credentials = await readCredentials(this.home);
@@ -415,9 +416,9 @@ export class LocalWorkspace {
       const client = this.clientFactory(settings, effectiveCredentials(credentials));
       const report = newReport(root, settings.model);
       report.provider = settings.provider;
-      initializeExecution(report, settings);
+      initializeExecution(report, { ...settings, diffBase });
       await new Store(root, this.home).save(report);
-      this.launch(report, settings, client, await this.scanLimits(settings));
+      this.launch(report, settings, client, await this.scanLimits(settings), diffBase);
       return structuredClone(report);
     });
   }
@@ -451,12 +452,12 @@ export class LocalWorkspace {
     else if (!cli) prices = await this.pentests.priceFor(settings.model);
     return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {})};
   }
-  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}): void {
+  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}, diffBase?: string): void {
     const abort = new AbortController(), control = new ScanControl();
     const store = new Store(report.root, this.home);
     const entry: ActiveScan = {report, abort, control, done: Promise.resolve(report)};
     this.active.set(report.id, entry);
-    entry.done = scan({report, store, client, signal: abort.signal, control, ...settings, limits, onChange() {}})
+    entry.done = scan({report, store, client, signal: abort.signal, control, ...settings, limits, diffBase, onChange() {}})
       .catch(error => {
         // Lock acquisition can fail before the scanner's own error handler. Never overwrite another owner's report.
         report.state = "failed"; report.phase = "Scan could not start";
