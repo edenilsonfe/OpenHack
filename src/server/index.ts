@@ -31,7 +31,7 @@ export type DashboardAccount = Pick<OpenHackAccount, "view" | "startSignIn" | "s
 
 export type DashboardPentests = Pick<LocalPentests,
   "list" | "get" | "create" | "update" | "remove" | "runs" | "getRun" | "startRun" | "cancelRun" |
-  "findings" | "updateFinding" | "setup" | "startDocker" | "prepare" | "runActivity" | "reportMarkdown" | "runFindings" | "resumeRun"
+  "findings" | "updateFinding" | "setup" | "startDocker" | "prepare" | "runActivity" | "reportMarkdown" | "reportSarif" | "runDiff" | "runFindings" | "resumeRun"
 >;
 
 /** Pentest forms show the first validation message, which names the field to fix. */
@@ -277,12 +277,23 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
             if (method !== "PATCH") throw new HttpError(405, "Method not allowed.");
             return json({ finding: await pentests.updateFinding(key, pentestInput(pentestTriagePatchSchema, await body(request))) });
           }
-          const runFileMatch = path.match(/^\/api\/pentests\/([a-f0-9-]{36})\/runs\/([a-f0-9-]{36})\/(activity|report|findings)$/);
+          const runFileMatch = path.match(/^\/api\/pentests\/([a-f0-9-]{36})\/runs\/([a-f0-9-]{36})\/(activity|report|findings|sarif|diff)$/);
           if (runFileMatch) {
             const [, id = "", runId = "", what] = runFileMatch;
             if (method !== "GET") throw new HttpError(405, "Method not allowed.");
             if (what === "activity") return json({ activity: await pentests.runActivity(id, runId) });
             if (what === "findings") return json({ findings: await pentests.runFindings(id, runId) });
+            if (what === "diff") {
+              const baseline = url.searchParams.get("baseline") ?? undefined;
+              return json({ diff: await pentests.runDiff(id, runId, baseline || undefined) });
+            }
+            if (what === "sarif") {
+              const includeUnproven = url.searchParams.get("includeUnproven") === "1" || url.searchParams.get("includeUnproven") === "true";
+              const sarif = await pentests.reportSarif(id, runId, includeUnproven ? { includeUnproven: true } : undefined);
+              headers.set("Content-Type", "application/sarif+json; charset=utf-8");
+              headers.set("Content-Disposition", `attachment; filename="pentest-report-${runId.slice(0, 8)}.sarif"`);
+              return new Response(JSON.stringify(sarif, null, 2) + "\n", { headers });
+            }
             return new Response(await pentests.reportMarkdown(id, runId), {
               headers: {
                 "Content-Type": "text/markdown; charset=utf-8",
