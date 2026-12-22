@@ -62,6 +62,7 @@ test("ignored options, conflicting providers and extra arguments fail before sca
   const invalid = [
     ["scan", "--codex", "--claude-code"],
     ["scan", "--codex", "--provider", "codex"],
+    ["scan", "--json", "--sarif"],
     ["scan", ".", "extra"],
     ["scan", "--all"],
     ["scans", ".", "--all"],

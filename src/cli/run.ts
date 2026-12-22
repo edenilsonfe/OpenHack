@@ -5,6 +5,8 @@ import { LocalWorkspace } from "../core/workspace";
 import { runDashboard, startDashboardBackground, getDashboardStatus, stopDashboard } from "./dashboard";
 import { readCredentials } from "../core/credentials";
 import { rank, severities, statuses } from "../harnesses/code-scanning/types";
+import { findingsToSarif, reportToSarif } from "../harnesses/code-scanning/sarif";
+import { Store } from "../harnesses/code-scanning/store";
 import { settingsPatchSchema } from "../shared/contracts";
 import { parseCli, scanOptions, helpFor, commandName, validateCli } from "./args";
 import { printScans, printFindings, printScan, safe } from "./display";
@@ -87,7 +89,7 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     const reported = workspace.getConfiguration().then(settings => reportVersion({home: workspace.home, setting: settings.telemetry})).catch(() => {});
     const threshold = values["fail-on"] ? z.enum(severities).parse(values["fail-on"]) : undefined;
     const options = scanOptions(values);
-    const progress = values.json ? undefined : startScanProgress(id => workspace.getScan(id));
+    const progress = values.json || values.sarif ? undefined : startScanProgress(id => workspace.getScan(id));
     let id: string | undefined, stopping = false;
     const cancel = () => { stopping = true; progress?.cancel(); if (id) void workspace.cancelScan(id).catch(() => {}); };
     process.once("SIGINT", cancel); process.once("SIGTERM", cancel);
@@ -99,7 +101,11 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
       progress?.attach(scan);
       const result = await workspace.waitForScan(scan.id);
       progress?.stop();
-      if (values.json) json(result); else printScan(result);
+      if (values.sarif) {
+        const triage = await new Store(result.root, workspace.home).triage();
+        json(reportToSarif(result, { triage }));
+      } else if (values.json) json(result);
+      else printScan(result);
       process.exitCode = result.state === "cancelled" ? 130 : result.state === "complete" ? 0 : 1;
       if (result.state === "complete" && threshold) {
         const findings = await workspace.listFindings(result.root);
@@ -109,12 +115,19 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
     return;
   }
   if (command === "scans" || command === "history") { const scans = await workspace.listScans(values.all ? undefined : positionals[1] ?? process.cwd()); return values.json ? json(scans) : printScans(scans); }
-  if (command === "show") { const scan = await workspace.getScan(requireArg(1,"scan ID")); return values.json ? json(scan) : printScan(scan); }
+  if (command === "show") {
+    const scan = await workspace.getScan(requireArg(1,"scan ID"));
+    if (values.sarif) {
+      const triage = await new Store(scan.root, workspace.home).triage();
+      return json(reportToSarif(scan, { triage }));
+    }
+    return values.json ? json(scan) : printScan(scan);
+  }
   if (command === "findings" || command === "list") {
     const severity = values.severity ? z.enum(severities).parse(values.severity) : undefined;
     const state = values.state ? z.enum(statuses).parse(values.state) : undefined;
     const findings = (await workspace.listFindings(values.all ? undefined : positionals[1] ?? process.cwd())).filter(f => (!severity || f.severity === severity) && (!state || f.status === state));
-    return values.json ? json(findings) : printFindings(findings);
+    return values.sarif ? json(findingsToSarif(findings)) : values.json ? json(findings) : printFindings(findings);
   }
   if (command === "status" || command === "note") {
     const key = requireArg(1,"finding key"), parts = key.split(":");
