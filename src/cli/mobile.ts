@@ -1,26 +1,32 @@
 import { extname } from "node:path";
-import type { AndroidArtifacts } from "../core/android-artifacts";
+import { packageBytes, type AndroidArtifacts } from "../core/android-artifacts";
 import { readRegular, readRegularBytes } from "../core/files";
-import { APK_LIMIT, INVENTORY_LIMIT, type AndroidBuild } from "../shared/android-artifacts";
+import { APK_LIMIT, INVENTORY_LIMIT, MAX_APK_PARTS, packageFormat, type AndroidBuild } from "../shared/android-artifacts";
 import { comparisonMarkdown, mobileMarkdown } from "../shared/android-report";
 import type { CliValues } from "./args";
 
-export const mobileHelp = `Read static metadata from a single Android APK you own or may review.
+export const mobileHelp = `Read static metadata from Android packages you own or may review.
   mobile list [--json]
-  mobile import <inventory.json|app.apk> [--json]
+  mobile import <inventory.json|app.apk|app.aab|app.apks|app.xapk> [--json]
+  mobile import <base.apk> <split.apk> ... [--json]
   mobile report <build-id> [--json]
   mobile diff <baseline-id> <build-id> [--review-identity] [--json]
   mobile symbols <build-id> <symbols.json> [--json]
-  mobile native <build-id> <original.apk> <lib/abi/libname.so> [--json]
+  mobile native <build-id> <original-package> [split.apk ...] <lib/abi/libname.so> [--json]
   mobile remove <build-id> [--json]
 Use local JSON inventories without Docker. Binary imports need the local offline SDK image.
-Native metadata uses the optional local Ghidra image. Build IDs are APK SHA-256 digests.
+Native metadata uses the optional local Ghidra image. Use the same files for native as for import.
+Build IDs are SHA-256 digests of the package or the ordered split set. Single packages and sets have a 256 MiB limit.
 Review a missing or changed signing certificate before using --review-identity.`;
 
 export function validateMobile(args: string[], values: CliValues) {
   const action = args[1] ?? "list";
   const counts = new Map([["list", 0], ["import", 1], ["report", 1], ["diff", 2], ["symbols", 2], ["native", 3], ["remove", 1]]);
-  if (counts.get(action) !== args.slice(2).length || (values["review-identity"] && action !== "diff")) throw new Error(mobileHelp);
+  const extra = args.slice(2).length - (counts.get(action) ?? Infinity);
+  const maxExtra = action === "import" || action === "native" ? MAX_APK_PARTS - 1 : 0;
+  if (extra < 0 || extra > maxExtra || (values["review-identity"] && action !== "diff")) throw new Error(mobileHelp);
+  if (action === "import" && (extra || extname(args[2]!).toLowerCase() !== ".json")) packageFormat(args.slice(2));
+  if (action === "native") packageFormat(args.slice(3, -1));
 }
 
 async function metadata(path: string) {
@@ -29,14 +35,20 @@ async function metadata(path: string) {
   catch { throw new Error("Choose a readable JSON inventory up to 4 MiB."); }
 }
 
-async function binary(path: string) {
-  if (extname(path).toLowerCase() !== ".apk") throw new Error("Choose a single .apk or .json file. App bundles and split APKs are unsupported.");
-  try { return await readRegularBytes(path, APK_LIMIT); }
-  catch { throw new Error("Choose a readable APK up to 256 MiB."); }
+async function binary(paths: string[]) {
+  packageFormat(paths);
+  const parts: Buffer[] = [];
+  let remaining = APK_LIMIT;
+  for (const path of paths) {
+    try { parts.push(await readRegularBytes(path, remaining)); }
+    catch { throw new Error("Choose readable Android packages up to 256 MiB in total."); }
+    remaining -= parts.at(-1)!.length;
+  }
+  return packageBytes(parts);
 }
 
 export async function runMobileCli(service: AndroidArtifacts, values: CliValues, args: string[], json: (payload: unknown) => void) {
-  const [, action = "list", a = "", b = "", c = ""] = args;
+  const [, action = "list", a = "", b = ""] = args;
   const controller = new AbortController();
   const cancel = () => controller.abort();
   process.once("SIGINT", cancel);
@@ -52,10 +64,10 @@ export async function runMobileCli(service: AndroidArtifacts, values: CliValues,
       }
       case "import":
         return show(extname(a).toLowerCase() === ".json" ? await service.importInventory(await metadata(a)) :
-          await service.importApk(await binary(a), controller.signal));
+          await service.importApk(await binary(args.slice(2)), controller.signal));
       case "report": return show(await service.get(a));
       case "symbols": return show(await service.importSymbols(a, await metadata(b)));
-      case "native": return show(await service.native(a, await binary(b), c, controller.signal));
+      case "native": return show(await service.native(a, await binary(args.slice(3, -1)), args.at(-1)!, controller.signal));
       case "diff": {
         const result = await service.diff(a, b, values["review-identity"]);
         return values.json ? json(result) : console.log(comparisonMarkdown(result));

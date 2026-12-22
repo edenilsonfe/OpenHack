@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Docker, toolEnvironment } from "../harnesses/pentest/docker";
 import { INVENTORY_LIMIT } from "../shared/android-artifacts";
 
-export type MobileWorker = (input: Buffer, path?: string, signal?: AbortSignal) => Promise<unknown>;
+export type MobileWorker = (input: Buffer, path?: string, signal?: AbortSignal, discover?: boolean) => Promise<unknown>;
 
 function endpoint(): string {
   if (process.platform === "win32") return "npipe:////./pipe/docker_engine";
@@ -14,14 +14,30 @@ function endpoint(): string {
 }
 
 // No bind mounts, uploaded plugins or platform-specific shell commands. Only fixed images get the bytes.
-export function workerArgs(name: string, path?: string) {
+function sandbox(name: string) {
   return ["run", "--pull=never", "--rm", "--name", name, "-i", "--network=none", "--read-only",
     "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=160", "--cpus=2",
-    "--memory=3g", "--memory-swap=3g", "--tmpfs=/tmp:rw,nosuid,nodev,size=1g,mode=1777",
-    ...(path ? ["openhack-mobile-ghidra:1", "native", path] : ["openhack-mobile-sdk:1", "inventory"])];
+    "--memory=3g", "--memory-swap=3g", "--tmpfs=/tmp:rw,nosuid,nodev,size=1g,mode=1777"];
 }
 
-export const isolatedWorker: MobileWorker = async (input, path, signal) => {
+export function workerArgs(name: string, path?: string, discover = false) {
+  return [...sandbox(name), ...(path ? ["openhack-mobile-ghidra:3", discover ? "functions" : "native", path] : ["openhack-mobile-sdk:2", "inventory"])];
+}
+
+export function builderArgs(name: string) {
+  return [...sandbox(name), "openhack-mobile-builder:1"];
+}
+
+export type MobileCompiler = (data: Buffer, signal: AbortSignal) => Promise<Buffer>;
+export const isolatedCompiler: MobileCompiler = (data, signal) => run(data, signal, "compile");
+
+export const isolatedWorker: MobileWorker = async (input, path, signal, discover = false) => {
+  const output = await run(input, signal, "analyze", path, discover);
+  try { return JSON.parse(output.toString("utf8")); }
+  catch { throw new Error("The isolated worker returned an invalid inventory."); }
+};
+
+async function run(input: Buffer, signal: AbortSignal | undefined, action: "analyze" | "compile", path?: string, discover = false) {
   const cli = await new Docker().command();
   if (!cli) throw new Error("Local Docker is unavailable. Import a JSON inventory instead.");
   signal?.throwIfAborted();
@@ -30,13 +46,14 @@ export const isolatedWorker: MobileWorker = async (input, path, signal) => {
   // Ignore remote Docker contexts. Never forward the caller's environment to the image.
   const env = toolEnvironment({ PATH: process.env.PATH, HOME: homedir(), USERPROFILE: homedir(),
     SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP });
-  const child = spawn(cli, [...prefix, ...workerArgs(name, path)], {
+  const args = action === "compile" ? builderArgs(name) : workerArgs(name, path, discover);
+  const child = spawn(cli, [...prefix, ...args], {
     env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
   });
   const output: Buffer[] = [];
   let size = 0, interrupted = false;
   const abort = () => { interrupted = true; child.kill("SIGKILL"); };
-  const timer = setTimeout(abort, path ? 180_000 : 120_000);
+  const timer = setTimeout(abort, action === "compile" ? 120_000 : discover ? 240_000 : path ? 180_000 : 300_000);
   signal?.addEventListener("abort", abort, { once: true });
   try {
     const exit = new Promise<number | null>(resolve => {
@@ -52,10 +69,9 @@ export const isolatedWorker: MobileWorker = async (input, path, signal) => {
     child.stdin.end(input);
     const code = await exit;
     if (interrupted) throw new Error("Mobile analysis interrupted or exceeded its limits.");
-    if (code === 2) throw new Error("Invalid, oversized or unsupported APK. Split APKs and app bundles are unsupported.");
+    if (code === 2) throw new Error("Invalid Android package. Check the format, limits and matching base and split APKs.");
     if (code !== 0) throw new Error("Local worker unavailable. Check the image or import a JSON inventory.");
-    try { return JSON.parse(Buffer.concat(output).toString("utf8")); }
-    catch { throw new Error("The isolated worker returned an invalid inventory."); }
+    return Buffer.concat(output);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
@@ -65,4 +81,4 @@ export const isolatedWorker: MobileWorker = async (input, path, signal) => {
       cleanup.on("close", () => resolve());
     });
   }
-};
+}

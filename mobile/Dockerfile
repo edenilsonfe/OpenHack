@@ -17,7 +17,15 @@ COPY --from=buildtools /lib64/libc++.so* /opt/android/build-tools/current/lib64/
 COPY --chmod=0755 --from=buildtools /aapt /aapt2 /opt/android/build-tools/current/
 ENV ANDROID_SDK_ROOT=/opt/android
 
+FROM base AS builder
+COPY --from=platform /android.jar /opt/builder/
+COPY --from=buildtools /lib/apksigner.jar /lib/d8.jar /opt/builder/
+COPY --from=buildtools /lib64/libc++.so* /opt/lib64/
+COPY --from=buildtools --chmod=0755 /aapt2 /zipalign /opt/builder/
+COPY rebuild/MainActivity.java rebuild/AndroidManifest.xml rebuild/build.py /opt/builder/
+ENTRYPOINT ["python3", "-I", "-B", "/opt/builder/build.py"]
+
 FROM base AS headless
 COPY --from=ghidra / /opt/ghidra/
 COPY --chmod=0755 --from=ghidra /support/analyzeHeadless /support/launch.sh /opt/ghidra/support/
-COPY MobileInventory.java /opt/adapter/MobileInventory.java
+COPY MobileInventory.java MobileFunctionScope.java /opt/adapter/

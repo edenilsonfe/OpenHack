@@ -220,14 +220,22 @@ inconclusive. Pending results are excluded from confirmed SARIF results.
 
 ## Mobile
 
-Open **Mobile** to import Android build inventories, inspect manifest declarations and native
-libraries, and compare APK versions. JSON import works offline without an account or Docker.
-For single APKs and optional Ghidra symbol inventories, see the [Mobile guide](mobile/README.md)
-and the fixed adapters included in `dist/mobile` in the Bun package. The app never installs or
-launches the APK. Only review software you own or have permission to inspect.
+In **Mobile**, drop an APK, AAB, APKS or XAPK, or choose the base APK and its splits together
+(up to 256 MiB total). Follow the inventory progress, select native libraries for Ghidra and
+compare saved builds. Only review apps you own or have permission to inspect. The dashboard
+never installs or launches them. Binary analysis uses [local Docker images](mobile/README.md#3-optional-isolated-processing).
+Open **Reconstruct from Ghidra** to inspect saved return models. Use **Discover functions** on an attached
+library to include internal candidates. Preview selected expressions with sample inputs, download an editable
+Android Studio project or build a separately signed offline test APK. The result models simple native returns.
+Original screens, managed code, signing keys and object data are outside its scope.
+
+Inventory JSON and project export work offline without Docker or an account. See the [Mobile guide](mobile/README.md)
+for artifact formats, limits and the adapters included in `dist/mobile`.
 
 ```sh
 openhack mobile import inventory.json
+openhack mobile import app.aab
+openhack mobile import base.apk split_config.arm64_v8a.apk
 openhack mobile list --json
 openhack mobile diff <baseline-id> <build-id>
 openhack mobile report <build-id> --json

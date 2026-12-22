@@ -10,6 +10,7 @@ import type { ProviderId, ProviderRef } from "../shared/providers";
 import { engagementInputSchema, engagementPatchSchema, pentestTriagePatchSchema, type EngagementInput, type EngagementPatch } from "../shared/pentest";
 import { settingsPatchSchema, startScanSchema, triagePatchSchema } from "../shared/contracts";
 import { chatAskSchema } from "../shared/chat";
+import { MobileUploads, UploadError } from "./mobile-uploads";
 import { dashboardFile } from "./static";
 import { standalone } from "./embedded";
 import { localRequestError, mutationRequestError, securityHeaders } from "./security";
@@ -108,6 +109,7 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
     }
   }
   const pickDirectory = options.pickDirectory ?? pickNativeFolder;
+  const uploads = new MobileUploads();
   let picking = false;
   const port = options.port ?? 6969;
   let shutdownRequested = false;
@@ -138,7 +140,7 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
         const method = request.method;
         if (path === "/api/health" && method === "GET") {
           const home = options.lifecycle?.home ?? (await workspace.getSettings()).home;
-          return json({ app: "openhack", version, home, ...(options.lifecycle ? {instanceId: options.lifecycle.instanceId, activeScans: options.lifecycle.activeScans()} : {}) });
+          return json({ app: "openhack", version, home, ...(uploads.busy ? { activeMobile: true } : {}), ...(options.lifecycle ? {instanceId: options.lifecycle.instanceId, activeScans: options.lifecycle.activeScans()} : {}) });
         }
         // An update ends with a restart, which would stop anything started in the meantime.
         if (options.updater?.busy && method !== "GET" && path !== "/api/shutdown" && !path.startsWith("/api/update")) throw new HttpError(409, "OpenHack is updating. Try again when it has restarted.");
@@ -240,11 +242,53 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           }
           throw new HttpError(405, "Method not allowed.");
         }
-        // Mobile accepts only inventory JSON over loopback. Binary input is local to the CLI.
+        // APK bytes use bounded chunks. All other mutations still require JSON.
         if (path === "/api/mobile" || path.startsWith("/api/mobile/")) {
           const mobile = workspace.mobile;
           if (!mobile) throw new HttpError(404, "Mobile is unavailable.");
           try {
+            if (path === "/api/mobile/uploads" && method === "POST") return json(uploads.create(await body(request)), 201);
+            const upload = path.match(/^\/api\/mobile\/uploads\/([0-9a-f-]{36})(?:\/(inventory|metadata|native|chunks\/(\d{1,9})))?$/);
+            if (upload) {
+              const [, key, stage, offset] = upload;
+              if (!stage && method === "DELETE") {
+                emptyBodySchema.parse(await body(request));
+                uploads.release(key!);
+                return json({ released: true });
+              }
+              if (method !== "POST" || !stage) throw new HttpError(405, "Method not allowed.");
+              if (offset !== undefined) {
+                const error = mutationRequestError(request, "application/octet-stream");
+                if (error) throw new HttpError(403, error);
+                return json(uploads.append(key!, Number(offset), new Uint8Array(await request.arrayBuffer())));
+              }
+              const data = await body(request);
+              if (stage === "metadata") {
+                const input = z.object({ buildId: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict().parse(data);
+                return json({ build: await uploads.metadata(mobile, key!, input.buildId) }, 201);
+              }
+              const library = stage === "native" ? z.object({
+                path: z.string().min(1).max(220), discover: z.boolean().optional(),
+              }).strict().parse(data) : undefined;
+              if (!library) emptyBodySchema.parse(data);
+              // The worker has its own hard deadline. Keep the loopback connection
+              // open for slow analyses and cancel work if the browser goes away.
+              server.timeout(request, 0);
+              const build = await uploads.analyze(mobile, key!, request.signal, library?.path, library?.discover);
+              return json({ build }, library ? 200 : 201);
+            }
+            const reconstruction = path.match(/^\/api\/mobile\/([0-9a-f]{64})\/reconstruct\/(project|apk)$/);
+            if (reconstruction) {
+              if (method !== "POST") throw new HttpError(405, "Method not allowed.");
+              const id = reconstruction[1]!, format = reconstruction[2] === "project" ? "project" : "apk";
+              const selection = await body(request);
+              server.timeout(request, 0);
+              const result = await uploads.reconstruct(mobile, id, selection, format, request.signal);
+              const extension = format === "apk" ? "apk" : "zip";
+              headers.set("Content-Type", format === "apk" ? "application/vnd.android.package-archive" : "application/zip");
+              headers.set("Content-Disposition", 'attachment; filename="openhack-functions-' + id.slice(0, 12) + '.' + extension + '"');
+              return new Response(new Uint8Array(result), { headers });
+            }
             if (path === "/api/mobile" && method === "GET") return json(await mobile.list());
             if (path === "/api/mobile" && method === "POST") return json({ build: await mobile.importInventory(await body(request)) }, 201);
             const match = path.match(/^\/api\/mobile\/([a-f0-9]{64})(?:\/(symbols|diff))?$/);
@@ -263,6 +307,7 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
             }
             throw new HttpError(405, "Method not allowed.");
           } catch (error) {
+            if (error instanceof UploadError) throw new HttpError(error.status, error.message);
             if (error instanceof HttpError || error instanceof z.ZodError) throw error;
             if (error instanceof Error && !("code" in error) && /^(Invalid Android|Invalid Ghidra|Review the signing|Cannot compare|APK, library|Conflicting metadata|Inventory exceeds)/.test(error.message)) {
               throw new HttpError(400, error.message);
@@ -390,6 +435,7 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
             if (path === "/api/update/check") return json({ update: await updater.view({ check: true }) });
             if (updater.busy) return json({ update: await updater.view() }, 202);
             // Updating restarts the dashboard, which would stop work in progress.
+            if (uploads.busy) throw new HttpError(409, "Wait for the Mobile analysis to finish before updating.");
             if ((options.lifecycle?.activeScans() ?? 0) > 0) throw new HttpError(409, "A scan or pentest is running. Update when it finishes.");
             // The download runs on after this reply; the dashboard reads its progress from GET /api/update.
             void updater.install().catch(() => {});

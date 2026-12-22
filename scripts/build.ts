@@ -29,7 +29,7 @@ await cp(engine, "dist/pentest-engine", {
 // Only the fixed offline adapters and build instructions. Never package user-supplied tools or APKs.
 await rm("dist/mobile", { recursive: true, force: true });
 await mkdir("dist/mobile", { recursive: true });
-for (const name of ["worker.py", "MobileInventory.java", "Dockerfile", ".dockerignore", "README.md"]) {
+for (const name of ["worker.py", "MobileInventory.java", "MobileFunctionScope.java", "rebuild/MainActivity.java", "rebuild/AndroidManifest.xml", "rebuild/build.py", "Dockerfile", ".dockerignore", "README.md"]) {
   await cp("mobile/" + name, "dist/mobile/" + name);
 }
 

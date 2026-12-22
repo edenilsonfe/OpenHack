@@ -4,13 +4,15 @@ import { mkdtemp, rm, writeFile, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AndroidArtifacts } from "../src/core/android-artifacts";
+import { MobileUploads } from "../src/server/mobile-uploads";
+import { AndroidArtifacts, packageBytes } from "../src/core/android-artifacts";
 import { workerArgs } from "../src/core/android-worker";
 import { LocalWorkspace } from "../src/core/workspace";
 import { startDashboard } from "../src/server";
-import { buildSummary, compareBuilds, inventorySchema } from "../src/shared/android-artifacts";
+import { APK_LIMIT, UPLOAD_CHUNK, packageFormat, packageSize, buildSummary, compareBuilds, inventorySchema } from "../src/shared/android-artifacts";
 import { mobileMarkdown, comparisonMarkdown } from "../src/shared/android-report";
-import { MobileComparison, MobileInventory } from "../web/src/pages/MobilePage";
+import { packageDropHandlers } from "../web/src/pages/mobile-upload";
+import { AnalysisProgress, MobilePage, MobileComparison, MobileInventory } from "../web/src/pages/MobilePage";
 
 const homes: string[] = [];
 async function home() {
@@ -101,6 +103,8 @@ test("invalid paths, oversized inventories and ambiguous duplicates fail before 
   }
   await expect(service.importInventory({ ...build, bytes: 300 * 1024 * 1024 })).rejects.toThrow();
   await expect(service.importInventory({ ...build, format: "aab" })).rejects.toThrow();
+  expect(inventorySchema.safeParse({ ...build, format: "aab", parts: 1, signerSha256: null }).success).toBe(true);
+  expect(inventorySchema.safeParse({ ...build, format: "split", parts: 1 }).success).toBe(false);
   await expect(service.get("../keys")).rejects.toThrow();
   expect((await service.list()).builds).toEqual([]);
 });
@@ -147,6 +151,142 @@ test("dashboard mutations require local client headers and expose only projected
     expect((await send("/" + sha256, {}, "DELETE")).status).toBe(200);
     expect((await fetch(base + "/" + sha256)).status).toBe(404);
   } finally { server.stop(true); await workspace.shutdown(); }
+});
+
+test("package selection keeps a stable identity across picker orders and rejects ambiguous sets", () => {
+  const part = Buffer.from("PK\x03\x04part");
+  for (const suffix of ["apk", "aab", "apks", "xapk"] as const) {
+    expect(packageFormat(["demo." + suffix.toUpperCase()])).toBe(suffix);
+  }
+  expect(packageFormat(["base.apk", "arm.apk"])).toBe("split");
+  expect(packageBytes([part, apk])).toEqual(packageBytes([apk, part]));
+  expect(packageBytes([part, apk]).subarray(0, 8).toString()).toBe("OHAPKS01");
+  expect(() => packageBytes([apk, apk])).toThrow("Duplicate");
+  expect(() => packageBytes([Buffer.from("fake")])).toThrow();
+  for (const list of [[], ["one.apk", "two.aab"], ["app.zip"], Array(65).fill("a.apk")]) {
+    expect(() => packageFormat(list)).toThrow();
+  }
+  expect(() => packageSize([APK_LIMIT, 10])).toThrow();
+  expect(() => packageSize([0])).toThrow();
+  expect(() => packageSize([-10])).toThrow();
+});
+
+test("browser transfer enforces origin, type, offsets, size, session binding and release", async () => {
+  const dir = await home();
+  const data = Buffer.concat([apk, Buffer.alloc(UPLOAD_CHUNK, 3)]);
+  const id = createHash("sha256").update(data).digest("hex");
+  const calls: (string | undefined)[] = [];
+  const mobile = new AndroidArtifacts(dir, async (input, path) => {
+    calls.push(path);
+    expect(input).toEqual(data);
+    return path ? { ...symbols, apkSha256: id, path } : { ...build, sha256: id, bytes: data.length };
+  });
+  const workspace = Object.assign(new LocalWorkspace({ home: dir }), { mobile });
+  const server = startDashboard({ workspace, port: 0 });
+  const base = "http://127.0.0.1:" + server.port + "/api/mobile/uploads";
+  const json = { "Content-Type": "application/json", "X-OpenHack-Client": "dashboard" };
+  const raw = { ...json, "Content-Type": "application/octet-stream" };
+  const send = (suffix: string, value: unknown, method = "POST") => fetch(base + suffix,
+    { method, headers: json, body: JSON.stringify(value) });
+  const chunk = (suffix: string, bytes: Buffer, headers: HeadersInit = raw) =>
+    fetch(base + suffix, { method: "POST", headers, body: new Uint8Array(bytes) });
+  try {
+    expect((await send("", { sizes: [1] })).status).toBe(400);
+    expect((await send("", { sizes: [APK_LIMIT, 5] })).status).toBe(413);
+    expect((await send("", { sizes: [5], name: "private.apk" })).status).toBe(400);
+    expect((await chunk("", apk)).status).toBe(403);
+    const opened = await send("", { sizes: [data.length] });
+    expect(opened.status).toBe(201);
+    const key = "/" + (await opened.json()).id;
+    const first = key + "/chunks/0";
+    expect((await send(key + "/inventory", {})).status).toBe(409);
+    expect((await fetch(base + key)).status).toBe(405);
+    expect((await chunk(first, apk, { "Content-Type": "application/octet-stream" })).status).toBe(403);
+    expect((await chunk(first, apk, { ...raw, Origin: "https://unrelated.example" })).status).toBe(403);
+    expect((await chunk(first, apk, json)).status).toBe(403);
+    expect((await chunk(key + "/chunks/1", apk)).status).toBe(409);
+    expect((await chunk(first, data.subarray(0, UPLOAD_CHUNK))).status).toBe(200);
+    expect((await chunk(first, apk)).status).toBe(409);
+    const tail = key + "/chunks/" + UPLOAD_CHUNK;
+    expect((await chunk(tail, Buffer.alloc(30))).status).toBe(413);
+    expect((await chunk(tail, data.subarray(UPLOAD_CHUNK))).status).toBe(200);
+    expect((await send(key + "/native", { path: lib.path })).status).toBe(409);
+    expect(calls).toEqual([]);
+    const inventory = await send(key + "/inventory", {});
+    expect(inventory.status).toBe(201);
+    expect((await inventory.json()).build.id).toBe(id);
+    expect((await send(key + "/inventory", {})).status).toBe(409);
+    expect((await send(key + "/native", { path: "lib/x/libunknown.so" })).status).toBe(400);
+    expect((await send(key + "/native", { path: lib.path, id: "ignored" })).status).toBe(400);
+    const result = await send(key + "/native", { path: lib.path });
+    expect(result.status).toBe(200);
+    expect(await result.text()).not.toContain(secret);
+    expect(calls).toEqual([undefined, lib.path]);
+    expect((await send(key, {}, "DELETE")).ok).toBe(true);
+    expect((await send(key + "/native", { path: lib.path })).status).toBe(410);
+    expect(await readdir(join(dir, "mobile"))).toEqual([id + ".json"]);
+    expect((await mobile.get(id)).native[lib.path]?.status).toBe("complete");
+  } finally { server.stop(true); await workspace.shutdown(); }
+});
+
+test("idle uploads expire, cancellation interrupts work and no failure echoes private input", async () => {
+  const dir = await home();
+  const transfers = new MobileUploads(35);
+  const expired = transfers.create({ sizes: [apk.length] });
+  await Bun.sleep(65);
+  expect(() => transfers.append(expired.id, 0, apk)).toThrow("expired");
+  const active = transfers.create({ sizes: [apk.length] });
+  transfers.append(active.id, 0, apk);
+  const service = new AndroidArtifacts(dir, (_, __, signal) => new Promise((_resolve, reject) => {
+    signal?.addEventListener("abort", () => reject(new Error(secret)), { once: true });
+  }));
+  const running = transfers.analyze(service, active.id, new AbortController().signal);
+  await expect(transfers.analyze(service, active.id, new AbortController().signal)).rejects.toThrow("being analyzed");
+  expect(transfers.busy).toBe(true);
+  transfers.release(active.id);
+  await expect(running).rejects.toThrow("cancelled");
+  expect(transfers.busy).toBe(false);
+  expect((await service.list()).builds).toEqual([]);
+  const bad = transfers.create({ sizes: [apk.length] });
+  transfers.append(bad.id, 0, apk);
+  const broken = new AndroidArtifacts(dir, async () => { throw new Error(secret); });
+  await expect(transfers.analyze(broken, bad.id, new AbortController().signal)).rejects.toThrow("Check local Docker");
+  expect(() => transfers.append(bad.id, 0, apk)).toThrow("expired");
+});
+
+test("dropping a split set keeps all files together and ignores drops while busy", () => {
+  const files = [new File(["split"], "split_config.apk"), new File(["base"], "base.apk")];
+  const transfers: File[][] = [];
+  const highlights: boolean[] = [];
+  const transfer = { types: ["Files"], files, dropEffect: "" };
+  let prevented = 0;
+  const event = { preventDefault() { prevented++; }, dataTransfer: transfer } as unknown as React.DragEvent<HTMLDivElement>;
+  for (const busy of [false, true]) {
+    const handlers = packageDropHandlers(busy, value => highlights.push(value), input => transfers.push(input));
+    handlers.onDragOver(event);
+    expect(transfer.dropEffect).toBe(busy ? "none" : "copy");
+    handlers.onDrop(event);
+  }
+  expect(highlights).toEqual([true, false, false, false]);
+  expect(prevented).toBe(4);
+  expect(transfers.map(set => set.map(f => f.name))).toEqual([["split_config.apk", "base.apk"]]);
+});
+
+test("Mobile exposes a file picker, accessible progress and individual native selections", async () => {
+  const service = new AndroidArtifacts(await home());
+  const saved = await service.importInventory(build);
+  const html = renderToStaticMarkup(<MobilePage />);
+  expect(html).toContain(".apk,.aab,.apks,.xapk");
+  expect(html).toContain("Choose files");
+  const upload = renderToStaticMarkup(<AnalysisProgress state={{ stage: "upload", received: 128, total: 256 }} onCancel={() => {}} />);
+  expect(upload).toContain('value="0.5"');
+  expect(upload).toContain("50%");
+  expect(upload).toContain("Cancel");
+  const loaded = renderToStaticMarkup(<MobileInventory build={saved} onSymbols={() => {}}
+    controls={{ enabled: true, checked: [lib.path], busy: false, change() {}, run() {}, cancel() {} }} />);
+  expect(loaded).toContain("Select " + lib.path);
+  expect(loaded).toContain("Analyze with Ghidra");
+  expect(loaded).toContain("1 of 2 selected");
 });
 
 test("CLI import, list, diff, manual symbols, export and retention work without Docker", async () => {

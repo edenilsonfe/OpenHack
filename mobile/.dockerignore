@@ -1,3 +1,8 @@
 *
 !worker.py
 !MobileInventory.java
+!MobileFunctionScope.java
+!rebuild/
+!rebuild/MainActivity.java
+!rebuild/AndroidManifest.xml
+!rebuild/build.py

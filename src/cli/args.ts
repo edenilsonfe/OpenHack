@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { startScanSchema, type StartScanInput } from "../shared/contracts";
 import { safe } from "./display";
 import { DOCKER_INSTALL_URL } from "../shared/pentest";
+import { MAX_APK_PARTS } from "../shared/android-artifacts";
 import { mobileHelp, validateMobile } from "./mobile";
 import { pentestUsage } from "./pentest";
 
@@ -65,7 +66,7 @@ const commands: Record<string, { usage: string; description: string; flags: stri
   providers: { usage: "providers [--json]", description: "Check API-key configuration and existing Codex/Claude Code subscription logins.\nSubscription providers use the installed CLI login without extra configuration.\nAlias: doctor.", flags: ["json"], min: 0, max: 0 },
   config: { usage: "config [set <key> <value>] [--json]", description: "Show settings, or set provider, model, workers, steps, reasoning, context, port, maxScanUsd, maxScanTokens, updateCheck or telemetry.\nUse reasoning default to clear an override. updateCheck and telemetry take on or off. Configure API keys in the dashboard\nor with OPENAI_API_KEY / ANTHROPIC_API_KEY. Alias: settings.", flags: ["json"], min: 0, max: 3 },
   docker: { usage: "docker [status] [--json]", description: "Pentests run in a Docker sandbox.\nShows whether Docker is installed and running, and where to get it when it is missing.\nOpenHack does not install Docker for you.", flags: ["json"], min: 0, max: 1 },
-  mobile: { usage: "mobile <action> [options]", description: mobileHelp, flags: ["json", "review-identity"], min: 0, max: 4 },
+  mobile: { usage: "mobile <action> [options]", description: mobileHelp, flags: ["json", "review-identity"], min: 0, max: MAX_APK_PARTS + 3 },
   pentest: { usage: "pentest <list|show|create|run|resume|stop|report|diff> [options]", description: "", flags: pentestFlags, min: 0, max: 5 },
   version: { usage: "version", description: "Print the installed OpenHack version.", flags: [], min: 0, max: 0 },
   update: { usage: "update [check] [--json]", description: "Download the newest OpenHack release, check it against its published checksum, and replace this copy.\nA running background dashboard is restarted on the new version. Refused while a scan or pentest is running.\ncheck: only say whether a newer version exists.\nTurn the automatic check off with: openhack config set updateCheck off", flags: ["json", "port"], min: 0, max: 1 },

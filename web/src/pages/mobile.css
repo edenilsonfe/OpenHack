@@ -1,4 +1,32 @@
 .mobile-page { overflow: hidden; }
+.mobile-drop {
+  margin-top: 6px; border: 1px dashed var(--line-strong); border-radius: 12px;
+  padding: 21px 24px; background: var(--raised-2); transition: border-color .15s, background .15s;
+}
+.mobile-drop.is-dragging { border-color: var(--fg); background: var(--chip); }
+.mobile-drop.is-dragging > * { pointer-events: none; }
+.mobile-drop-content { display: flex; align-items: center; gap: 16px; }
+.mobile-drop-icon {
+  display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line-3);
+  flex-shrink: 0; border-radius: 10px; background: var(--raised); color: var(--fg);
+}
+.mobile-drop-copy { flex: 1; display: grid; min-width: 0; font-size: 12px; }
+.mobile-drop-copy strong { font-size: 15px; font-weight: 550; margin-bottom: 3px; }
+.mobile-policy { font-size: 12px; margin: 10px 0; }
+.mobile-message { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
+.mobile-message svg { color: var(--success); }
+.mobile-body .mobile-note { color: var(--amber); }
+.mobile-progress { width: 100%; }
+.mobile-progress progress { display: block; width: 100%; height: 6px; margin-top: 12px; accent-color: var(--fg); }
+.mobile-progress progress:indeterminate { accent-color: var(--fg-2); }
+.mobile-native-tools { margin: 12px 0 4px; background: var(--raised-2); border-radius: 8px; padding: 10px 12px; }
+.mobile-select-all, .mobile-lib { display: flex; align-items: center; gap: 10px; }
+.mobile-select-all { cursor: pointer; }
+.mobile-lib { align-items: flex-start; padding: 2px 12px; border-bottom: 1px solid var(--line); }
+.mobile-lib .control-checkbox { margin-top: 11px; flex-shrink: 0; }
+.mobile-lib.is-selected { background: var(--raised-2); }
+.mobile-lib > details { flex: 1; min-width: 0; }
+.mobile-lib summary { font-family: var(--font-mono, monospace); font-size: 12px; }
 .mobile-page .pagebar { flex-wrap: wrap; }
 .mobile-body {
   width: 100%; max-width: 1600px; margin: 0 auto; padding: 4px 32px 64px; overflow: auto;
@@ -10,8 +38,9 @@
 .mobile-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .mobile-row > :first-child { min-width: 0; max-width: 100%; }
 .mobile-body .actions { flex-wrap: wrap; }
-.mobile-controls { margin: 20px 0; }
-.mobile-body .control-select { max-width: 100%; }
+.mobile-controls { margin: 20px 0; flex-wrap: nowrap; }
+.mobile-body .select-trigger { min-width: 0; max-width: 100%; }
+.mobile-controls .select-trigger { flex: 1; width: auto; }
 .mobile-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(135px,1fr)); gap: 12px; margin: 18px 0; }
 .mobile-metrics > div { background: var(--raised-2); padding: 12px 16px; border-radius: 9px; }
 .mobile-metrics strong { display: block; font-size: 18px; font-weight: 550; font-variant-numeric: tabular-nums; }
@@ -35,6 +64,10 @@
 .mobile-removed { color: var(--danger); }
 @media (max-width: 640px) {
   .mobile-body { padding: 0 16px 48px; }
+  .mobile-drop { padding: 16px; }
+  .mobile-drop-content { flex-direction: column; text-align: center; gap: 10px; }
+  .mobile-drop-content .button { width: 100%; }
+  .mobile-lib { padding-inline: 4px; }
   .mobile-identity { grid-template-columns: 1fr; }
   .mobile-page .pagebar { padding: 20px 16px 12px; }
 }

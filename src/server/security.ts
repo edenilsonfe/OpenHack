@@ -18,12 +18,12 @@ export function localRequestError(request: Request, port: number, devOrigins: re
   return undefined;
 }
 
-export function mutationRequestError(request: Request): string | undefined {
+export function mutationRequestError(request: Request, type: "application/json" | "application/octet-stream" = "application/json"): string | undefined {
   if (request.headers.get("x-openhack-client") !== "dashboard") {
     return "The X-OpenHack-Client dashboard header is required.";
   }
-  if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
-    return "Use application/json for dashboard changes.";
+  if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== type) {
+    return "Use " + type + " for dashboard changes.";
   }
   return undefined;
 }

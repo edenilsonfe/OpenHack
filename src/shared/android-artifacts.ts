@@ -1,7 +1,29 @@
 import { z } from "zod";
+import { expressionSchema } from "./ghidra-expression";
 
 export const INVENTORY_LIMIT = 4 * 1024 * 1024;
 export const APK_LIMIT = 256 * 1024 * 1024;
+export const MAX_APK_PARTS = 64;
+export const UPLOAD_CHUNK = 64 * 1024;
+export const androidFormats = ["apk", "aab", "apks", "xapk", "split"] as const;
+export type AndroidFormat = typeof androidFormats[number];
+
+export function packageFormat(names: string[]): AndroidFormat {
+  const extensions = names.map(name => /\.(apk|aab|apks|xapk)$/i.exec(name)?.[1]?.toLowerCase());
+  if (names.length === 1 && extensions[0]) return extensions[0] as AndroidFormat;
+  if (names.length > 1 && names.length <= MAX_APK_PARTS && extensions.every(e => e === "apk")) return "split";
+  throw new Error("Choose one APK, AAB, APKS or XAPK, or up to 64 APKs including the base.");
+}
+
+export function packageSize(sizes: number[]) {
+  // The split set has an eight-byte signature and a length prefix per part.
+  const bytes = sizes.reduce((n, size) => n + size, 0) + (sizes.length > 1 ? 8 + sizes.length * 4 : 0);
+  if (!sizes.length || sizes.length > MAX_APK_PARTS || sizes.some(n => !Number.isSafeInteger(n) || n < 4) || bytes > APK_LIMIT) {
+    throw new Error("Choose nonempty Android packages up to 256 MiB in total.");
+  }
+  return bytes;
+}
+
 export const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const count = z.number().int().min(0).max(1024 * 1024 * 1024);
 const identifier = z.string().min(1).max(256).regex(/^[a-zA-Z_$][\w$]*(?:\.[\w$]+)*$/);
@@ -13,16 +35,41 @@ const sdk = z.number().int().min(1).max(10000).nullable();
 const nativePath = z.string().regex(/^lib\/[a-zA-Z0-9_-]{1,48}\/lib[a-zA-Z0-9_+.-]{1,150}\.so$/);
 const symbolName = z.string().regex(/^[a-zA-Z_.$][a-zA-Z0-9_.$@]{0,255}$/);
 const libraryName = z.string().regex(/^[a-zA-Z0-9_+.-]{1,150}\.so(?:\.\d+)*$/);
+const functionAnalysis = z.object({
+  schema: z.literal(1), limited: z.boolean(), omitted: count.optional(), discovered: count.optional(), attempted: count.max(4096).optional(), data: names(symbolName, 20000),
+  functions: z.array(z.object({
+    name: symbolName, entry: z.string().regex(/^0x[0-9a-f]{1,16}$/), internal: z.literal(true).optional(),
+    i32: expressionSchema.optional(), field: z.enum(["u8", "i32"]).optional(),
+  }).strict()).max(1536),
+}).strict();
+
 export const symbolSchema = z.object({
   schema: z.literal(1), apkSha256: digest, librarySha256: digest, path: nativePath,
   tool: metadata.extend({ name: z.literal("Ghidra") }), project: label.optional(),
   exports: names(symbolName, 20000), dependencies: names(libraryName, 1024),
+  analysis: functionAnalysis.optional(),
+}).refine(row => {
+  if (!row.analysis) return true;
+  const names = new Set(row.exports);
+  if (!row.analysis.data.every(name => names.delete(name))) return false;
+  const local = new Set<string>();
+  const exported = new Set(row.exports);
+  for (const fn of row.analysis.functions) {
+    if (fn.i32 && fn.field) return false;
+    if (fn.internal) {
+      if (fn.name !== "FUN_" + fn.entry.slice(2) || local.has(fn.name) || exported.has(fn.name)) return false;
+      local.add(fn.name);
+    } else if (fn.name === "mono_aot_file_info" || !names.delete(fn.name)) return false;
+  }
+  if ((row.analysis.attempted ?? 0) > (row.analysis.discovered ?? 0)) return false;
+  return local.size <= Math.min(row.analysis.discovered ?? 0, 1024) && row.analysis.functions.length - local.size <= 512;
 });
 export type SymbolInventory = z.output<typeof symbolSchema>;
 
 const library = z.object({ path: nativePath, bytes: count.positive(), sha256: digest });
 export const inventorySchema = z.object({
-  schema: z.literal(1), format: z.literal("apk"), sha256: digest, bytes: count.positive().max(APK_LIMIT),
+  schema: z.literal(1), format: z.enum(androidFormats), parts: count.min(1).max(MAX_APK_PARTS).optional(), omittedApks: count.max(20000).optional(),
+  sha256: digest, bytes: count.positive().max(APK_LIMIT),
   tool: metadata, packageName: identifier, versionCode: z.number().int().nonnegative(),
   versionName: label.nullable(), minSdk: sdk, targetSdk: sdk, signerSha256: digest.nullable(),
   permissions: names(identifier, 2048),
@@ -36,6 +83,10 @@ export const inventorySchema = z.object({
     .transform(items => items.sort((a, b) => a.path.localeCompare(b.path))),
 }).refine(row => {
   const { files, libraries, dex } = row;
+  if (row.format === "apk" ? row.parts !== undefined || row.omittedApks !== undefined : !row.parts) return false;
+  if (row.format === "aab" && row.signerSha256 !== null) return false;
+  if (row.format === "split" && row.parts! < 2) return false;
+  if (row.format !== "apks" && row.omittedApks) return false;
   return libraries.reduce((total, lib) => total + lib.bytes, 0) === files.nativeBytes &&
     files.dexBytes + files.nativeBytes + files.resourceBytes + files.otherBytes <= 1024 * 1024 * 1024 &&
     files.count >= libraries.length + dex.count + 1 &&
@@ -66,7 +117,7 @@ export function buildSummary(build: AndroidBuild) {
   const { id, createdAt, source, inventory: apk } = build;
   const total = apk.libraries.length;
   const complete = apk.libraries.filter(lib => build.native[lib.path]?.status === "complete").length;
-  return { id, createdAt, source, packageName: apk.packageName, versionName: apk.versionName, versionCode: apk.versionCode,
+  return { id, createdAt, source, format: apk.format, packageName: apk.packageName, versionName: apk.versionName, versionCode: apk.versionCode,
     signerSha256: apk.signerSha256, nativeStatus: !total ? "not-applicable" : complete === total ? "complete" : complete ? "partial" : "unavailable" };
 }
 export type BuildSummary = ReturnType<typeof buildSummary>;
@@ -87,7 +138,8 @@ export function compareBuilds(before: AndroidBuild, after: AndroidBuild, reviewe
     const prev = old.get(lib.path);
     if (!prev) return [];
     const x = before.native[lib.path], y = after.native[lib.path];
-    const symbols = x?.status === "complete" && y?.status === "complete" ? {
+    const symbols = x?.status === "complete" && y?.status === "complete"
+      && !x.inventory.analysis?.omitted && !y.inventory.analysis?.omitted ? {
       exports: changes(x.inventory.exports, y.inventory.exports),
       dependencies: changes(x.inventory.dependencies, y.inventory.dependencies),
     } : null;

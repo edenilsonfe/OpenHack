@@ -50,10 +50,10 @@ try {
         Set-Content -LiteralPath "$folder\MainActivity.java" -Value $source -Encoding Ascii
         Invoke-AndroidTool "$Jdk\bin\javac.exe" @("--release","8","-classpath",$platform,"-d",$folder,"$folder\MainActivity.java")
         Invoke-AndroidTool "$Jdk\bin\java.exe" @("-cp","$build\lib\d8.jar","com.android.tools.r8.D8","--min-api","24","--lib",$platform,"--output",$folder,"$folder\org\example\openhackdemo\MainActivity.class")
-        $code = "int demo_version(void) { return $v; }"
+        $code = "int demo_version(void) { return $v; } int demo_add(int a, int b) { return a + b; }"
         if ($v -eq 2) { $code += " int demo_build(void) { return 20; }" }
         Set-Content -LiteralPath "$folder\demo.c" -Value $code -Encoding Ascii
-        Invoke-AndroidTool "$toolchain\clang.exe" @("--target=aarch64-linux-android24","-shared","-fPIC","-Wl,-soname,libdemo.so","-o","$folder\libdemo.so","$folder\demo.c")
+        Invoke-AndroidTool "$toolchain\clang.exe" @("--target=aarch64-linux-android24","-O2","-shared","-fPIC","-Wl,-soname,libdemo.so","-o","$folder\libdemo.so","$folder\demo.c")
         $archive = [IO.Compression.ZipFile]::Open($unsigned,[IO.Compression.ZipArchiveMode]::Update)
         try {
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,"$folder\classes.dex","classes.dex") | Out-Null
@@ -99,6 +99,12 @@ foreach ($v in 1,2) {
         ($native.exports -join ',') -cne (($names | Sort-Object) -join ',') -or
         ($native.dependencies -join ',') -cne (($needed | Sort-Object) -join ',')) {
         throw "Ghidra and the Android NDK disagree for version $v"
+    }
+    $versionFn = @($native.analysis.functions | Where-Object { $_.name -ceq "demo_version" })
+    $sumFn = @($native.analysis.functions | Where-Object { $_.name -ceq "demo_add" })
+    if ($versionFn.Count -ne 1 -or ($versionFn[0].i32 -join ',') -cne "$v" -or
+        $sumFn.Count -ne 1 -or ($sumFn[0].i32 -join ',') -cnotin @('p0,p1,add', 'p1,p0,add')) {
+        throw "Unexpected Ghidra return model for version $v"
     }
     $saved = Invoke-MobileJson @('report', $row.id)
     if ($saved.native.$lib.status -ne 'complete') { throw 'Native result was not persisted' }

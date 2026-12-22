@@ -28,7 +28,7 @@ services:
       # Named volume keeps private files (0600) working on Windows Docker Desktop.
       - openhack_data:/data
       # Projects available to code scans (read-only). Override OPENHACK_PROJECTS_DIR.
-      - ${OPENHACK_PROJECTS_DIR:-./projects}:/workspace:ro
+      - ${OPENHACK_PROJECTS_DIR:-C:\Users\Ed\Documents\projetos}:/workspace:ro
       # Required for the Pentests tab: the engine creates sandbox containers on the host.
       - /var/run/docker.sock:/var/run/docker.sock
     healthcheck:

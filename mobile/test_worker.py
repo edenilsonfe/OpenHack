@@ -1,5 +1,6 @@
 """Synthetic archives only. No Android installation, network, Docker or Ghidra required."""
 import hashlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -111,3 +112,126 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_FIXTURE_MARKER", json.dumps(result))
         self.assertEqual(result["librarySha256"], hashlib.sha256(BINARY).hexdigest())
         self.assertEqual(result["exports"], ["hello"])
+
+    @patch.object(worker, "property_value", return_value="12.1.4")
+    def test_internal_discovery_uses_fixed_scripts_and_bounded_analysis(self, _version):
+        self.archive((LIB, BINARY))
+        analysis = {"schema": 1, "discovered": 12, "attempted": 4, "limited": True, "data": [],
+                    "functions": [{"name": "FUN_f0", "entry": "0xf0", "internal": True, "field": "u8"}]}
+
+        def simulate(args, timeout):
+            self.assertEqual(timeout, 210)
+            self.assertEqual(args[args.index("-analysisTimeoutPerFile") + 1], "55")
+            self.assertEqual(args[args.index("-preScript") + 1], "MobileFunctionScope.java")
+            self.assertEqual(args[args.index("-postScript") + 1], "MobileInventory.java")
+            self.assertEqual(args[-2:], ["discover", "-deleteProject"])
+            self.assertNotIn("-noanalysis", args)
+            self.assertNotIn(LIB, args)
+            out = Path(args[args.index("-postScript") + 2])
+            self.addCleanup((out.parent / "library.so").chmod, 0o600)
+            out.write_text(json.dumps({"exports": [], "dependencies": [], "analysis": analysis,
+                                       "pseudocode": "PRIVATE_FIXTURE_MARKER"}))
+            return ""
+
+        with patch.object(worker, "invoke", side_effect=simulate):
+            result = worker.native_inventory(self.apk, SHA, LIB, discover=True)
+        self.assertEqual(result["analysis"], analysis)
+        self.assertNotIn("PRIVATE_FIXTURE_MARKER", json.dumps(result))
+        self.assertEqual(result["librarySha256"], hashlib.sha256(BINARY).hexdigest())
+
+    def apk_part(self, *rows):
+        buffer = io.BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            archive.writestr("AndroidManifest.xml", b"fixture")
+            for name, value in rows:
+                archive.writestr(name, value)
+        return buffer.getvalue()
+
+    def test_set_identity_and_split_checks(self):
+        base, split = self.apk_part(), self.apk_part((LIB, BINARY))
+        self.apk.write_bytes(worker.SET_MAGIC + b"".join(len(p).to_bytes(4, "big") + p for p in (base, split)))
+        part_xml = XML.replace("<manifest ", '<manifest split="config.x86" ')
+        certificate = "Signer #1 certificate SHA-256 digest: " + SHA
+
+        def read(part, cert):
+            with patch.object(worker, "invoke", side_effect=[XML, certificate, part, cert]), \
+                    patch.object(worker, "property_value", return_value="24.0"):
+                return worker.inventory(self.apk, SHA, self.apk.stat().st_size)
+
+        info = read(part_xml, certificate)
+        self.assertEqual((info["format"], info["parts"], info["signerSha256"]), ("split", 2, SHA))
+        self.assertEqual(len(info["components"]), 2)
+        self.assertEqual(info["libraries"][0]["sha256"], hashlib.sha256(BINARY).hexdigest())
+        for part, cert in [(XML, certificate), (part_xml, ""), (part_xml, certificate.replace(SHA, "a" * 64)),
+                           (part_xml.replace("org.example.app", "org.example.other"), certificate),
+                           (part_xml.replace('"12"', '"13"'), certificate)]:
+            with self.subTest(part=part, cert=cert), self.assertRaises(ValueError):
+                read(part, cert)
+
+    def test_nested_sets_share_archive_limits_and_reject_unsafe_paths(self):
+        def wrap(name, data):
+            with ZipFile(self.apk, "w") as archive:
+                archive.writestr("manifest.json", "{}")
+                archive.writestr(name, data)
+        wrap("base.apk", self.apk_part((LIB, BINARY)))
+        with patch.object(worker, "MAX_ENTRIES", 3), self.assertRaises(ValueError):
+            worker.inventory(self.apk, SHA, 42)
+        with patch.object(worker, "invoke", side_effect=[XML, ""]), \
+                patch.object(worker, "property_value", return_value="24.0"):
+            self.assertEqual(worker.inventory(self.apk, SHA, 42)["format"], "xapk")
+        for name, data in [("../escape.apk", self.apk_part()), ("base.apk", self.apk_part(("../escape", b"x"))),
+                           ("base.apk", self.apk_part(("inner.apk", b"x")))]:
+            wrap(name, data)
+            with self.assertRaises(ValueError):
+                worker.inventory(self.apk, SHA, 42)
+        self.apk.write_bytes(worker.SET_MAGIC + b"\x00\x00\x00\x40small")
+        with self.assertRaises(ValueError):
+            worker.inventory(self.apk, SHA, 42)
+
+    def test_bundletool_selects_one_variant_and_checks_the_index(self):
+        def message(number, value):
+            return bytes((number * 8 + 2, len(value))) + value
+
+        def variant(filename):
+            desc = message(2, filename) + message(3, b"")
+            return message(1, message(2, message(2, desc)))
+        toc = variant(b"one.apk") + variant(b"two.apk")
+        self.assertEqual(worker.variant_paths(toc), ["one.apk"])
+        for invalid in [b"", b"\x00", b"\x80" * 15, b"\x0a\x64missing"]:
+            with self.assertRaises(ValueError):
+                worker.variant_paths(invalid)
+        with ZipFile(self.apk, "w") as outer:
+            outer.writestr("toc.pb", toc)
+            outer.writestr("one.apk", self.apk_part((LIB, BINARY)))
+            outer.writestr("two.apk", self.apk_part())
+        with patch.object(worker, "invoke", side_effect=[XML, ""]), \
+                patch.object(worker, "property_value", return_value="24.0"):
+            info = worker.inventory(self.apk, SHA, self.apk.stat().st_size)
+        self.assertEqual((info["format"], info["parts"], info["omittedApks"]), ("apks", 1, 1))
+        self.assertEqual(info["libraries"][0]["path"], LIB)
+
+    def test_app_bundle_uses_fixed_views_and_never_treats_the_upload_key_as_an_apk_signer(self):
+        with ZipFile(self.apk, "w") as bundle:
+            bundle.writestr("BundleConfig.pb", b"config")
+            bundle.writestr("base/manifest/AndroidManifest.xml", b"proto")
+            bundle.writestr("feature/manifest/AndroidManifest.xml", b"another")
+            bundle.writestr("base/dex/classes.dex", b"dex")
+            bundle.writestr("feature/" + LIB, BINARY)
+
+        def fake(args):
+            if "convert" in args:
+                with ZipFile(args[-1]) as view:
+                    self.assertEqual(view.namelist(), ["AndroidManifest.xml"])
+                with ZipFile(args[args.index("-o") + 1], "w") as view:
+                    view.writestr("AndroidManifest.xml", b"converted")
+                return ""
+            if "dex" in args:
+                return "P d 1 1 10 org.example"
+            self.assertIn("manifest", args)
+            return XML
+        with patch.object(worker, "invoke", side_effect=fake), patch.object(worker, "property_value", return_value="24.0"):
+            data = worker.inventory(self.apk, SHA, self.apk.stat().st_size)
+        self.assertEqual((data["format"], data["parts"], data["signerSha256"]), ("aab", 2, None))
+        self.assertEqual(data["dex"]["count"], 1)
+        self.assertEqual(data["libraries"][0]["path"], LIB)
+        self.assertEqual(list(self.apk.parent.iterdir()), [self.apk])
