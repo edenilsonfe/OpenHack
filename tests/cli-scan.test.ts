@@ -14,6 +14,7 @@ test("provider shortcuts select exactly one provider and preserve explicit scan 
   }
   expect(scanOptions(parseCli(["scan"]).values)).toEqual({});
   expect(scanOptions(parseCli(["scan", "--diff", "origin/main"]).values)).toEqual({ diffBase: "origin/main" });
+  expect(scanOptions(parseCli(["scan", "--max-tokens", "50000"]).values)).toEqual({ maxScanTokens: 50000 });
   expect(() => scanOptions(parseCli(["scan", "--codex", "--claude-code"]).values)).toThrow("Choose one provider");
 });
 

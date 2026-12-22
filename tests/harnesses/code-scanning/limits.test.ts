@@ -168,3 +168,35 @@ test("resuming a scan whose earlier requests have no recorded cost keeps the cos
     expect(report.usage.costUsd).toBeUndefined();
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 20000);
+
+test("the token limit stops an unpriced model, pauses the scan, keeps paid answers, and Resume completes it", async () => {
+  const root = await project(40);
+  try {
+    const completedNames: string[] = [];
+    const client: AgentClient = { async run<T>(o: AgentOptions<T>) {
+      await o.beforeRequest?.();
+      o.signal?.throwIfAborted();
+      completedNames.push(o.name);
+      o.onUsage?.(completedNames.length === 1 ? 1500 : 200, 100, 0);
+      o.signal?.throwIfAborted();
+      return o.schema.parse(withReviews(o.name === "Recon" ? recon : { findings: [] }, o.prompt));
+    } };
+    const report = newReport(root, "unpriced-custom-model");
+    const store = new Store(root, join(root, ".openhack"));
+    await scan({ report, store, client, steps: 8, workers: 1, limits: { maxTokens: 1000 }, signal: AbortSignal.timeout(15000), onChange() {} });
+    expect(report.state).toBe("partial");
+    expect(report.paused).toEqual({ reason: "tokens", limitTokens: 1000 });
+    expect(report.phase).toBe("Paused · token limit reached");
+    expect(report.usage.costUsd).toBeUndefined();
+    expect(report.execution!.tasks.some(t => t.state === "running")).toBe(false);
+    expect(report.execution!.tasks.some(t => t.state === "queued")).toBe(true);
+    const first = completedNames[0]!;
+    expect(report.execution!.tasks.filter(t => t.state === "complete").length).toBeGreaterThan(0);
+
+    report.paused = undefined; (report as { state: string }).state = "running";
+    await scan({ report, store, client, steps: 8, workers: 1, signal: AbortSignal.timeout(15000), onChange() {} });
+    expect(report.state).toBe("complete");
+    // Already-paid answer was kept and not re-run on Resume.
+    expect(completedNames.filter(name => name === first)).toHaveLength(1);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30000);

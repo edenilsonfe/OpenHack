@@ -17,6 +17,8 @@ export const settingsSchema = z.object({
   workers: z.number().int().min(1).max(100),
   /** The most a scan may spend on the model per run, where the model's prices are known. */
   maxScanUsd: z.number().min(1).max(1000).optional(),
+  /** The most total tokens (input + output) a scan may use per run, even when model prices are unknown. */
+  maxScanTokens: z.number().int().min(1000).max(100_000_000).optional(),
   steps: z.number().int().min(1).max(30),
   reasoning: z.enum(reasoningEfforts).optional(),
   context: z.string().max(12000),

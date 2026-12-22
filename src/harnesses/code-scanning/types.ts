@@ -93,7 +93,10 @@ export const reportSchema = z.object({
   startedAt: z.string(), finishedAt: z.string().optional(),
   state: z.enum(["running", "complete", "cancelled", "failed", "partial"]), phase: z.string(), error: z.string().optional(),
   /** Set while the scan is paused at a limit; Resume clears it and continues. */
-  paused: z.object({ reason: z.literal("spend"), limitUsd: z.number() }).optional(),
+  paused: z.discriminatedUnion("reason", [
+    z.object({ reason: z.literal("spend"), limitUsd: z.number() }),
+    z.object({ reason: z.literal("tokens"), limitTokens: z.number().int().positive() }),
+  ]).optional(),
   inventory: z.object({ files: z.number(), bytes: z.number(), skipped: z.number(), limited: z.boolean(), omissions: z.array(z.object({path:z.string(),reason:z.string()})).optional() }),
   readFiles: z.array(z.string()), recon: reconSchema.optional(), findings: z.array(findingSchema),
   /**

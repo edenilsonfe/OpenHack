@@ -12,7 +12,7 @@ export function parseCli(args: string[]) {
     codex: { type: "boolean" }, "claude-code": { type: "boolean" },
     provider: { type: "string" }, port: { type: "string" }, home: { type: "string" }, model: { type: "string" },
     workers: { type: "string" }, steps: { type: "string" }, reasoning: { type: "string" },
-    context: { type: "string" }, diff: { type: "string" }, "fail-on": { type: "string" }, state: { type: "string" },
+    context: { type: "string" }, diff: { type: "string" }, "max-tokens": { type: "string" }, "fail-on": { type: "string" }, state: { type: "string" },
     severity: { type: "string" },
   } });
 }
@@ -27,6 +27,7 @@ export function scanOptions(values: CliValues): Omit<StartScanInput, "path"> {
     if (values[key] !== undefined) options[key] = key === "workers" || key === "steps" ? Number(values[key]) : values[key];
   }
   if (values.diff !== undefined) options.diffBase = values.diff;
+  if (values["max-tokens"] !== undefined) options.maxScanTokens = Number(values["max-tokens"]);
   if (selected[0]) options.provider = selected[0];
   return startScanSchema.omit({ path: true }).parse(options);
 }
@@ -34,7 +35,7 @@ export function scanOptions(values: CliValues): Omit<StartScanInput, "path"> {
 const aliases: Record<string, string> = { history: "scans", list: "findings", settings: "config", doctor: "providers" };
 export const commandName = (name?: string): string | undefined => name === undefined ? undefined : aliases[name] ?? name;
 const commands: Record<string, { usage: string; description: string; flags: string[]; min: number; max: number }> = {
-  scan: { usage: "scan [directory]", description: "Scan the current directory, or a supplied project path.\n\nProvider: --codex | --claude-code | --openai | --anthropic | --provider ID\nOptions:  --model ID --workers 1..100 --steps 1..30 --diff REF\n          --reasoning LEVEL --context TEXT --fail-on SEVERITY --json | --sarif\n\nExamples:\n  openhack scan\n  openhack scan --codex\n  openhack scan --claude-code\n  openhack scan --diff main --sarif\n  openhack scan ../project --openai --model gpt-5-mini\n\nProvider shortcuts apply only to this scan; they do not change saved settings.\nExit codes: 0 complete, 1 failed/partial, 2 fail-on threshold, 130 cancelled.", flags: [...providerFlags, "provider", "model", "workers", "steps", "reasoning", "context", "diff", "fail-on", "json", "sarif"], min: 0, max: 1 },
+  scan: { usage: "scan [directory]", description: "Scan the current directory, or a supplied project path.\n\nProvider: --codex | --claude-code | --openai | --anthropic | --provider ID\nOptions:  --model ID --workers 1..100 --steps 1..30 --diff REF --max-tokens N\n          --reasoning LEVEL --context TEXT --fail-on SEVERITY --json | --sarif\n\nExamples:\n  openhack scan\n  openhack scan --codex\n  openhack scan --claude-code\n  openhack scan --diff main --sarif\n  openhack scan ../project --openai --model gpt-5-mini\n\nProvider shortcuts apply only to this scan; they do not change saved settings.\nExit codes: 0 complete, 1 failed/partial, 2 fail-on threshold, 130 cancelled.", flags: [...providerFlags, "provider", "model", "workers", "steps", "reasoning", "context", "diff", "max-tokens", "fail-on", "json", "sarif"], min: 0, max: 1 },
   dashboard: { usage: "dashboard [start|stop|status]", description: "Without an action, run in the foreground until Ctrl+C.\nstart: start/reuse the background dashboard and open it.\nstop: checkpoint active dashboard scans and stop the server.\nstatus: show whether the dashboard is running.\n\nOptions: --port PORT --no-open (start/foreground) --json (status/stop)", flags: ["port", "no-open", "json"], min: 0, max: 1 },
   scans: { usage: "scans [directory] [--all] [--json]", description: "List scans for the current directory. Supply a path for another project,\nor --all for all projects. Alias: history.", flags: ["all", "json"], min: 0, max: 1 },
   findings: { usage: "findings [directory] [--all] [--severity LEVEL] [--state STATE] [--json | --sarif]", description: "List current findings for the current directory, a supplied path, or --all projects.\nSeverity: critical, high, medium, low. State: open, resolved, dismissed.\nAlias: list.", flags: ["all", "severity", "state", "json", "sarif"], min: 0, max: 1 },
@@ -43,7 +44,7 @@ const commands: Record<string, { usage: string; description: string; flags: stri
   status: { usage: "status <scan-id:finding-id> <open|resolved|dismissed> [--json]", description: "Update a finding's triage status. Use dashboard status for server status.", flags: ["json"], min: 2, max: 2 },
   note: { usage: "note <scan-id:finding-id> <text> [--json]", description: "Save a finding note. Quote text containing spaces; use an empty string to clear it.", flags: ["json"], min: 2, max: 2 },
   providers: { usage: "providers [--json]", description: "Check API-key configuration and existing Codex/Claude Code subscription logins.\nSubscription providers use the installed CLI login without extra configuration.\nAlias: doctor.", flags: ["json"], min: 0, max: 0 },
-  config: { usage: "config [set <key> <value>] [--json]", description: "Show settings, or set provider, model, workers, steps, reasoning, context, port, updateCheck or telemetry.\nUse reasoning default to clear an override. updateCheck and telemetry take on or off. Configure API keys in the dashboard\nor with OPENAI_API_KEY / ANTHROPIC_API_KEY. Alias: settings.", flags: ["json"], min: 0, max: 3 },
+  config: { usage: "config [set <key> <value>] [--json]", description: "Show settings, or set provider, model, workers, steps, reasoning, context, port, maxScanUsd, maxScanTokens, updateCheck or telemetry.\nUse reasoning default to clear an override. updateCheck and telemetry take on or off. Configure API keys in the dashboard\nor with OPENAI_API_KEY / ANTHROPIC_API_KEY. Alias: settings.", flags: ["json"], min: 0, max: 3 },
   docker: { usage: "docker [status] [--json]", description: "Pentests run in a Docker sandbox.\nShows whether Docker is installed and running, and where to get it when it is missing.\nOpenHack does not install Docker for you.", flags: ["json"], min: 0, max: 1 },
   version: { usage: "version", description: "Print the installed OpenHack version.", flags: [], min: 0, max: 0 },
   update: { usage: "update [check] [--json]", description: "Download the newest OpenHack release, check it against its published checksum, and replace this copy.\nA running background dashboard is restarted on the new version. Refused while a scan or pentest is running.\ncheck: only say whether a newer version exists.\nTurn the automatic check off with: openhack config set updateCheck off", flags: ["json", "port"], min: 0, max: 1 },

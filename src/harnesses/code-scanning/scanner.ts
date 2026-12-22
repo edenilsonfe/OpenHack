@@ -121,6 +121,8 @@ export interface ScanLimits {
   maxConcurrent?: number;
   /** Stop starting agents once this run's model spend reaches it; Resume continues with a fresh allowance. */
   spendUsd?: number;
+  /** Stop starting agents once this run's total tokens (input + output) reach it; works even without model prices. */
+  maxTokens?: number;
   /** USD per million tokens; without prices the spend limit cannot be measured. */
   prices?: { input: number; cachedInput: number; output: number };
   /** First wait after a rate limit, doubling with each retry of the same task (20 seconds). */
@@ -140,8 +142,9 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   const limits = options.limits ?? {};
   // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.
   const ceiling = Math.max(1, Math.min(execution.workers, limits.maxConcurrent ?? execution.workers));
-  let slots = ceiling, calm = 0, resumeAt = 0, spent = 0, spendStop = false;
-  // At the spend limit no agent makes another request: each stops (its task back in the queue) before
+  let slots = ceiling, calm = 0, resumeAt = 0, spent = 0, usedTokens = 0, spendStop = false, tokenStop = false;
+  const budgetStop = () => spendStop || tokenStop;
+  // At the spend or token limit no agent makes another request: each stops (its task back in the queue) before
   // its next one, through its own signal. An answer already paid for, by this agent or any other, is kept,
   // so a task it completes is not run again.
   const rateRetries = new Map<string, number>();
@@ -149,6 +152,11 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   // stays unknown: adding only the new requests would show part of the cost as the whole.
   const costKnown = report.usage.requests === 0 || report.usage.costUsd !== undefined;
   const charge = (input: number, output: number, cached: number) => {
+    usedTokens += Math.max(0, input) + Math.max(0, output);
+    if (limits.maxTokens && !tokenStop && usedTokens >= limits.maxTokens) {
+      tokenStop = true;
+      event("coordinator", `Paused at this scan's ${limits.maxTokens.toLocaleString("en-US")} token limit. Agents stop before their next request; Resume continues where they left off.`, "warning");
+    }
     const prices = limits.prices;
     if (!prices) return;
     const cost = (Math.max(0, input - cached) * prices.input + cached * prices.cachedInput + output * prices.output) / 1_000_000;
@@ -353,7 +361,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       const allowTools = true;
       const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => client.run({
         name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
-        schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (spendStop) spendLimit.abort(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
+        schema, signal: taskSignal, steps: taskSteps, allowTools, beforeRequest: async () => { if (budgetStop()) spendLimit.abort(); await control.wait(taskSignal); for (const segment of assignedSegments) { opened.add(segment.path); project!.readFiles.add(segment.path); } task.files = opened.size; changed(); },
         onFinish: reason => { task.stopReason = reason; },
         onEvent: message => event(task.id, message),
         onUsage: (input, output, cached = 0) => { report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached); changed(); },
@@ -494,7 +502,9 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         } else {
           task.state = taskSignal.aborted ? "queued" : "failed";
           event(task.id, !taskSignal.aborted ? (error instanceof Error ? error.message : "Agent failed.")
-            : signal.aborted ? "Interrupted; this unfinished task will restart on resume." : "Stopped at the spend limit; this task continues when the scan is resumed.", taskSignal.aborted ? "warning" : "danger");
+            : signal.aborted ? "Interrupted; this unfinished task will restart on resume."
+              : tokenStop ? "Stopped at the token limit; this task continues when the scan is resumed."
+                : "Stopped at the spend limit; this task continues when the scan is resumed.", taskSignal.aborted ? "warning" : "danger");
         }
       } finally {
         task.elapsed = oldElapsed + Math.floor((Date.now() - taskStarted) / 1000);
@@ -510,7 +520,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
         await control.wait(signal);
         const queue = execution.tasks.filter(t => t.state === "queued").sort((a, b) => priority[b.role] - priority[a.role] ||
           (a.role === "research" && b.role === "research" ? Math.min(...a.scope.map(sourcePriority)) - Math.min(...b.scope.map(sourcePriority)) : 0));
-        while (queue.length && active.size < slots && !spendStop && Date.now() >= resumeAt && !signal.aborted && !control.paused) {
+        while (queue.length && active.size < slots && !budgetStop() && Date.now() >= resumeAt && !signal.aborted && !control.paused) {
           // Keep discovery moving instead of letting review work consume every freed slot.
           const hunters = execution.tasks.filter(t => t.role === "research" && t.state === "running").length;
           const reserve = slots > 1 ? Math.min(Math.max(2, Math.floor(slots / 2)), slots - 1) : 1;
@@ -520,7 +530,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
           promise = runTask(task!).catch(error => { fatal = error; }).finally(() => active.delete(promise));
           active.add(promise);
         }
-        const waiting = !spendStop && queue.length > 0 && Date.now() < resumeAt;
+        const waiting = !budgetStop() && queue.length > 0 && Date.now() < resumeAt;
         if (!active.size && !waiting) break;
         // A rate-limit pause ends on its own even while agents are still working.
         await Promise.race([...active, ...(waiting ? [pause(resumeAt - Date.now(), signal)] : [])]);
@@ -531,11 +541,17 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     const failed = execution.tasks.find(t => t.state === "failed");
     const unfinished = execution.tasks.some(t => !["complete", "limited"].includes(t.state));
     const coverage = coverageSummary(report);
-    if (unfinished && spendStop) {
+    if (unfinished && budgetStop()) {
       report.state = "partial";
-      report.paused = { reason: "spend", limitUsd: limits.spendUsd! };
-      report.phase = "Paused · spend limit reached";
-      report.error = `Paused at this scan's $${limits.spendUsd} spend limit. Resume to continue from where it stopped.`;
+      if (spendStop) {
+        report.paused = { reason: "spend", limitUsd: limits.spendUsd! };
+        report.phase = "Paused · spend limit reached";
+        report.error = `Paused at this scan's $${limits.spendUsd} spend limit. Resume to continue from where it stopped.`;
+      } else {
+        report.paused = { reason: "tokens", limitTokens: limits.maxTokens! };
+        report.phase = "Paused · token limit reached";
+        report.error = `Paused at this scan's ${limits.maxTokens!.toLocaleString("en-US")} token limit. Resume to continue from where it stopped.`;
+      }
       event("coordinator", report.error, "warning");
     } else if (unfinished) {
       report.state = hasReviewResults(report) ? "partial" : "failed";
@@ -548,7 +564,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     } else {
       report.phase = "Comparing findings";
       const groups = await compareFindings(report.findings, client, {
-        signal, beforeRequest: async () => { if (spendStop) throw new Error("the spend limit was reached"); await control.wait(signal); },
+        signal, beforeRequest: async () => { if (budgetStop()) throw new Error(tokenStop ? "the token limit was reached" : "the spend limit was reached"); await control.wait(signal); },
         onEvent: message => event("coordinator", message),
         onUsage: (input, output, cached = 0) => {
           report.usage.input += input; report.usage.output += output; report.usage.requests++; execution.cached += cached; charge(input, output, cached);

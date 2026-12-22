@@ -38,6 +38,8 @@ test("CLI settings persist and explicit default reasoning overrides the environm
   const next=await run(["config","set","reasoning","default"],first.home);
   expect(next.code).toBe(0);expect(JSON.parse(next.out).reasoning).toBeUndefined();
   const saved=await run(["config"],first.home);expect(JSON.parse(saved.out).workers).toBe(3);expect(JSON.parse(saved.out).reasoning).toBeUndefined();
+  const tokens=await run(["config","set","maxScanTokens","250000"],first.home);
+  expect(tokens.code).toBe(0);expect(JSON.parse(tokens.out).maxScanTokens).toBe(250000);
 }, 30_000);
 test("CLI missing credentials and invalid flags fail without emitting a false report",async()=>{
   const result=await run(["scan",".","--json"]);
@@ -69,6 +71,7 @@ test("ignored options, conflicting providers and extra arguments fail before sca
     ["scans", "--codex"],
     ["resume", "missing", "--codex"],
     ["resume", "missing", "--diff", "main"],
+    ["resume", "missing", "--max-tokens", "50000"],
     ["dashboard", "bad-action"],
     ["dashboard", "stop", "--no-open"],
     ["config", "set", "model", "test", "extra"],

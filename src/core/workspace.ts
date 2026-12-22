@@ -450,7 +450,7 @@ export class LocalWorkspace {
     let prices: ScanLimits["prices"];
     if (settings.provider === "morph") prices = await morphCatalog().then(catalog => morphPrices(catalog, settings.model)).catch(() => undefined);
     else if (!cli) prices = await this.pentests.priceFor(settings.model);
-    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {})};
+    return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(settings.maxScanTokens ? {maxTokens: settings.maxScanTokens} : {}), ...(prices ? {prices} : {})};
   }
   private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}, diffBase?: string): void {
     const abort = new AbortController(), control = new ScanControl();

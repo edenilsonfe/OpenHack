@@ -516,8 +516,9 @@ export function ScanDetail({
         <div className="scan-running-notice" role="status">
           <CircleAlert size={14} aria-hidden="true" />
           <span>
-            Paused at this scan's ${scan.paused.limitUsd} spend limit. Resume continues from where it stopped, with a fresh ${scan.paused.limitUsd}; nothing is
-            lost or repeated.
+            {scan.paused.reason === "tokens"
+              ? `Paused at this scan's ${scan.paused.limitTokens.toLocaleString("en-US")} token limit. Resume continues from where it stopped, with a fresh ${scan.paused.limitTokens.toLocaleString("en-US")} token allowance; nothing is lost or repeated.`
+              : `Paused at this scan's $${scan.paused.limitUsd} spend limit. Resume continues from where it stopped, with a fresh $${scan.paused.limitUsd}; nothing is lost or repeated.`}
           </span>
           <Button className="button" disabled={busy} onClick={() => onAction("resume")}>
             <Play size={11} />
