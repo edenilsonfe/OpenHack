@@ -1,5 +1,6 @@
+import { makeLink } from "./platform";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm, symlink, writeFile, stat } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { startDashboard, type DashboardWorkspace } from "../src/server";
@@ -251,7 +252,7 @@ describe("dashboard assets", () => {
     const app = await setup();
     await writeFile(join(app.root, "private.txt"), "PRIVATE");
     await writeFile(join(app.webDir, ".env"), "PRIVATE");
-    await symlink(join(app.root, "private.txt"), join(app.webDir, "assets/leak.txt"));
+    await makeLink(join(app.root, "private.txt"), join(app.webDir, "assets/leak.txt"));
     for (const path of ["/.env", "/../private.txt", "/%2e%2e/private.txt", "/assets/leak.txt", "/%00", "/assets\\private.txt"]) {
       expect(await dashboardFile(app.webDir, path)).toBeNull();
     }

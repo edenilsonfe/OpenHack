@@ -110,9 +110,9 @@ export class ScanControl {
     signal.throwIfAborted();
   }
 }
-export function initializeExecution(report: Report, options: { workers?: number; steps: number; context?: string; reasoning?: ReasoningEffort; diffBase?: string }) {
+export function initializeExecution(report: Report, options: { workers?: number; steps: number; context?: string; reasoning?: ReasoningEffort; diffBase?: string; maxScanTokens?: number }) {
   report.execution ??= { version: 1, workers: options.workers ?? 4, steps: options.steps, context: options.context ?? "", reasoning: options.reasoning,
-    paused: false, elapsed: 0, cached: 0, tasks: [], events: [], planVersion: 2, ...(options.diffBase ? { diffBase: options.diffBase } : {}) };
+    paused: false, elapsed: 0, cached: 0, tasks: [], events: [], planVersion: 2, ...(options.maxScanTokens ? { maxScanTokens: options.maxScanTokens } : {}), ...(options.diffBase ? { diffBase: options.diffBase } : {}) };
   return report.execution;
 }
 /** Ceilings the harness works under; it decides how much of them a scan needs. */
@@ -139,7 +139,9 @@ export async function scan(options: { report: Report; store: Store; client: Agen
   const { report, store, client, signal, onChange } = options;
   const execution = initializeExecution(report, options), control = options.control ?? new ScanControl();
   if (options.diffBase && !execution.diffBase) execution.diffBase = options.diffBase;
-  const limits = options.limits ?? {};
+  const limits = { ...options.limits };
+  if (execution.maxScanTokens) limits.maxTokens = execution.maxScanTokens;
+  else if (limits.maxTokens) execution.maxScanTokens = limits.maxTokens;
   // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.
   const ceiling = Math.max(1, Math.min(execution.workers, limits.maxConcurrent ?? execution.workers));
   let slots = ceiling, calm = 0, resumeAt = 0, spent = 0, usedTokens = 0, spendStop = false, tokenStop = false;

@@ -29,13 +29,15 @@ try {
   // GNU tar invokes gzip from PATH. Archive tooling uses the build environment;
   // the installed CLI below still runs with only Bun on PATH.
   const archiveEnv = { ...env, PATH: process.env.PATH };
-  const entries = (await run([tar, "-tzf", archive], root, archiveEnv)).trim().split("\n");
+  const entries = (await run([tar, "-tzf", archive], root, archiveEnv)).trim().split(/\r?\n/);
   assert(entries.every(entry => /^package\/(bin\/|dist\/|README\.md$|LICENSE$|THIRD_PARTY_NOTICES\.md$|package\.json$)/.test(entry)), "Unexpected source or secret in package.");
   assert(entries.includes("package/dist/web/index.html") && entries.includes("package/dist/cli.js"), "Missing build output.");
   assert(entries.includes("package/dist/pentest-engine/src/ph4/pentest.py") && !entries.some(entry => entry.startsWith("package/dist/pentest-engine/tests/")), "Missing or unexpected pentest engine files.");
+  assert(entries.includes("package/dist/mobile/worker.py") && entries.includes("package/dist/mobile/MobileInventory.java"), "Missing mobile adapters.");
   await run([tar, "-xzf", archive, "-C", root], root, archiveEnv);
   assert((await cli("version")).trim() === version, "Wrong package version.");
   assert((await cli("help", "scan")).includes("--claude-code"), "Missing command help.");
+  assert(JSON.parse(await cli("mobile", "list", "--json")).builds.length === 0, "Unexpected mobile inventory.");
   assert((await cli("scans", "--json")).trim() === "[]", "Unexpected scan data.");
   const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   port = probe.port!; await probe.stop(true);

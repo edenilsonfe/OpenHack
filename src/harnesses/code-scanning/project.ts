@@ -14,6 +14,8 @@ export interface Project {
   root: string; files: Map<string, string>; bytes: number; skipped: number; limited: boolean; omissions: { path: string; reason: string }[]; readFiles: Set<string>;
 }
 
+class LinkedSource extends Error {}
+
 // Snapshot once: model tools never reopen paths supplied by the model.
 export async function inventory(path: string, signal?: AbortSignal): Promise<Project> {
   const root = await realpath(resolve(path));
@@ -22,12 +24,13 @@ export async function inventory(path: string, signal?: AbortSignal): Promise<Pro
     const target = await realpath(full), relativeTarget = relative(root, target);
     if (!relativeTarget || relativeTarget === ".." || relativeTarget.startsWith(`..${sep}`) || isAbsolute(relativeTarget)) throw new Error("Outside project");
     const before = await stat(target);
+    if (before.nlink > 1) throw new LinkedSource();
     if (!before.isFile() || before.size > max) throw new Error("File too large or not regular");
     // NONBLOCK prevents a concurrent replacement with a FIFO from hanging inventory.
     const handle = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const opened = await handle.stat();
-      if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || await realpath(full) !== target) throw new Error("Source changed while being read");
+      if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== before.dev || opened.ino !== before.ino || await realpath(full) !== target) throw new Error("Source changed while being read");
       const bytes = await readSnapshotBytes(handle, before.size, max, signal);
       const after = await handle.stat(), current = await stat(target);
       if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs || current.dev !== opened.dev || current.ino !== opened.ino || await realpath(full) !== target) throw new Error("Source changed while being read");
@@ -79,7 +82,7 @@ export async function inventory(path: string, signal?: AbortSignal): Promise<Pro
         const source = await safeRead(full, 256_000), size = Buffer.byteLength(source);
         if (project.bytes + size > 64_000_000) { project.skipped++; project.limited = true; project.omissions.push({path:name,reason:"Snapshot file or byte limit"}); continue; }
         project.files.set(name, source); project.bytes += size;
-      } catch (error) { signal?.throwIfAborted(); project.skipped++; project.limited = true; project.omissions.push({path:name,reason:error instanceof Error && ["Outside project", "File too large or not regular", "File exceeds source size limit", "Source changed while being read", "Binary source", "Source is not valid UTF-8"].includes(error.message) ? error.message : "Unreadable source"}); }
+      } catch (error) { signal?.throwIfAborted(); project.skipped++; if (error instanceof LinkedSource) continue; project.limited = true; project.omissions.push({path:name,reason:error instanceof Error && ["Outside project", "File too large or not regular", "File exceeds source size limit", "Source changed while being read", "Binary source", "Source is not valid UTF-8"].includes(error.message) ? error.message : "Unreadable source"}); }
     }
   }
   await walk(root, []);

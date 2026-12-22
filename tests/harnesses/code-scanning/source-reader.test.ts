@@ -1,5 +1,6 @@
+import { makeLink } from "../../platform";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm, symlink, writeFile, realpath } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { readSnapshotBytes, type SourceReader } from "../../../src/harnesses/code-scanning/source-reader";
@@ -38,8 +39,8 @@ describe("stable source snapshot", () => {
     const source = "export const safe = '🌱';\n";
     await writeFile(join(path, "app.ts"), source);
     await writeFile(join(outside, "secret.ts"), "DO_NOT_SCAN");
-    await symlink(outside, join(path, "linked-directory"));
-    await symlink(join(outside, "secret.ts"), join(path, "linked-file.ts"));
+    await makeLink(outside, join(path, "linked-directory"));
+    await makeLink(join(outside, "secret.ts"), join(path, "linked-file.ts"));
     const project = await inventory(path);
     expect([...project.files]).toEqual([["app.ts", source]]);
     expect(project.limited).toBe(false);

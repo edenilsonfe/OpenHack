@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { delimiter, join } from "node:path";
 
 export interface CliRequest {
@@ -47,12 +47,23 @@ export const runCli: CliRunner = request => new Promise((resolve, reject) => {
   let stdout = "", stderr = "", lineBuffer = "", bytes = 0, failure: Error | undefined;
   let escalation: ReturnType<typeof setTimeout> | undefined;
   const killGroup = (signal: NodeJS.Signals) => {
-    try { if (process.platform !== "win32" && child.pid) process.kill(-child.pid, signal); else child.kill(signal); } catch { /* Child may already have exited. */ }
+    try {
+      if (!child.pid) return;
+      if (process.platform !== "win32") { process.kill(-child.pid, signal); return; }
+      // Windows has no POSIX process group signal. Terminate the tree before
+      // the parent exits, while its PID still identifies this request.
+      if (child.exitCode !== null || child.signalCode !== null || child.killed) return;
+      const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+      const result = spawnSync(taskkill, ["/PID", String(child.pid), "/T", "/F"], {
+        windowsHide: true, stdio: "ignore", timeout: 5000,
+      });
+      if (result.status !== 0) child.kill("SIGKILL");
+    } catch { /* Child may already have exited. */ }
   };
   const stop = (error: Error) => {
     if (failure) return;
     failure = error; killGroup("SIGTERM");
-    escalation = setTimeout(() => killGroup("SIGKILL"), 1000);
+    if (process.platform !== "win32") escalation = setTimeout(() => killGroup("SIGKILL"), 1000);
   };
   const aborted = () => stop(new Error("Subscription CLI request cancelled."));
   request.signal.addEventListener("abort", aborted, {once: true});
@@ -84,7 +95,7 @@ export const runCli: CliRunner = request => new Promise((resolve, reject) => {
     }
     // The leader can exit while a detached descendant has closed its inherited pipes.
     // This also covers an intercepted final event without a trailing newline.
-    if (failure) killGroup("SIGKILL");
+    if (failure && process.platform !== "win32") killGroup("SIGKILL");
     cleanup();
     if (failure) reject(failure); else resolve({stdout, stderr, exitCode: code ?? 1});
   });

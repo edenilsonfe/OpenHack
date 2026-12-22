@@ -10,6 +10,7 @@ export const NAV_SHORTCUT_LETTERS: Partial<Record<Page, string>> = {
   scans: "S",
   findings: "F",
   pentests: "T",
+  mobile: "M",
   projects: "P",
 };
 const SEQUENCE_MS = 1500;

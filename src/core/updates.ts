@@ -205,7 +205,7 @@ export class Updater {
       if (!signedByOpenHack(`${name}.tar.gz`, actual, await small(signed, 512), this.keys)) throw new Error("The download is not signed by OpenHack, so it was not installed.");
       this.state = "installing"; this.progress = undefined;
       // Only named members are read out of the archive; nothing is extracted by its own path.
-      const staged = join(work, "openhack");
+      const staged = join(work, process.platform === "win32" ? "openhack.exe" : "openhack");
       await extract(archive, `${name}/openhack`, staged);
       await chmod(staged, 0o755);
       for (const notice of NOTICES) await extract(archive, `${name}/${notice}`, join(work, notice));

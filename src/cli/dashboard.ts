@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
-import { open, unlink } from "node:fs/promises";
+import { lstat, open, unlink } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -228,7 +228,11 @@ async function launchDetached(home: string, port: number, entrypoint?: string, o
   const script = entrypoint ?? process.argv[1];
   if (!standalone && !script) throw new Error("Could not locate the OpenHack executable. Run openhack dashboard from a terminal.");
   await privateDirectory(home);
-  const log = await open(join(home, `dashboard-${port}.log`), constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  const logPath = join(home, `dashboard-${port}.log`);
+  if (process.platform === "win32" && (await lstat(logPath).catch(error => { if (!isMissing(error)) throw error; }))?.isSymbolicLink()) {
+    throw new Error("Dashboard logs must be stored in a regular file without links.");
+  }
+  const log = await open(logPath, constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   let child: ChildProcess | undefined;
   try {
     const info = await log.stat();

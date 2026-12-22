@@ -39,7 +39,7 @@ export async function changedFilesSince(root: string, baseRef: string, signal?: 
 
   const diff = await runGit(realRoot, ["diff", "--name-only", "-z", "--diff-filter=ACMR", ref, "--"], signal);
   if (diff.code !== 0) throw new Error(`Could not compute git diff against ${ref}.`);
-  const untracked = await runGit(realRoot, ["ls-files", "--others", "--exclude-standard", "-z"], signal);
+  const untracked = await runGit(realRoot, ["ls-files", "--full-name", "--others", "--exclude-standard", "-z"], signal);
   if (untracked.code !== 0) throw new Error("Could not list untracked files.");
 
   const changed = new Set<string>();

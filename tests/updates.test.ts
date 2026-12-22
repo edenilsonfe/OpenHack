@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RELEASE_KEYS, Updater, newer, releaseTarget, signedByOpenHack, signedMessage } from "../src/core/updates";
@@ -17,13 +17,26 @@ afterEach(async () => {
 const testKey = generateKeyPairSync("ed25519");
 const keys = [testKey.publicKey.export({ type: "spki", format: "der" }).toString("base64")];
 
-/** A release archive whose "executable" is a script that prints its version, and a fake GitHub that serves it. */
+// An actual local executable exercises the updater's spawn and version check.
+// Windows cannot execute a shebang. Use the .NET Framework compiler included with Windows.
+async function versionProgram(root: string, destination: string, version: string) {
+  if (process.platform !== "win32") return writeFile(destination, `#!/bin/sh\necho ${version}\n`);
+  const source = join(root, "Version.cs");
+  await writeFile(source, 'class Version { static void Main() { System.Console.WriteLine(' + JSON.stringify(version) + '); } }');
+  const compiler = join(process.env.SystemRoot ?? "C:\\Windows", "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe");
+  const result = Bun.spawnSync([compiler, "/nologo", "/out:" + destination + ".exe", source], { cwd: root });
+  expect(result.exitCode, result.stdout.toString()).toBe(0);
+  await rename(destination + ".exe", destination);
+}
+
+/** A local release archive and the fake GitHub that serves it. */
 async function release(version: string, options: { prints?: string; checksum?: string; signature?: "none" | "stranger" | "endless" } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "openhack-update-")));
   roots.push(root);
   const name = `openhack-${version}-test-x64`;
   await mkdir(join(root, "build", name), { recursive: true });
-  await writeFile(join(root, "build", name, "openhack"), `#!/bin/sh\necho ${options.prints ?? version}\n`);
+  const program = join(root, "build", name, "openhack");
+  await versionProgram(root, program, options.prints ?? version);
   for (const notice of ["LICENSE", "THIRD_PARTY_NOTICES.md", "BUN-LICENSE.md", "FONT-LICENSE.txt", "DEPENDENCY-LICENSES.txt"]) await writeFile(join(root, "build", name, notice), `${notice} for ${version}\n`);
   const packed = Bun.spawnSync(["tar", "-czf", join(root, "archive.tar.gz"), "-C", join(root, "build"), name]);
   expect(packed.exitCode).toBe(0);
@@ -53,7 +66,7 @@ async function release(version: string, options: { prints?: string; checksum?: s
   await writeFile(execPath, "#!/bin/sh\necho old\n");
   await chmod(execPath, 0o755);
   const home = join(root, "home");
-  return { root, home, bin, execPath, fake, requests, served: () => served };
+  return { root, home, bin, execPath, program, fake, requests, served: () => served };
 }
 
 test("versions compare as numbers, and only stable releases count", () => {
@@ -68,13 +81,13 @@ test("versions compare as numbers, and only stable releases count", () => {
 test("an update is downloaded, checked, and swapped in for the running executable", async () => {
   const app = await release("9.9.9");
   let restarted = 0;
-  const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, keys, afterInstall: async () => { restarted++; } });
+  const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, automatic: async () => true, keys, afterInstall: async () => { restarted++; } });
   const before = await updater.view();
   expect(before).toMatchObject({ current: "2.1.0", latest: "9.9.9", available: true, canInstall: true, state: "idle" });
   const after = await updater.install();
   expect(after.state).toBe("restarting");
   expect(restarted).toBe(1);
-  expect(await readFile(app.execPath, "utf8")).toContain("echo 9.9.9");
+  expect(await readFile(app.execPath)).toEqual(await readFile(app.program));
   expect(await readFile(join(app.bin, "openhack-licenses", "LICENSE"), "utf8")).toBe("LICENSE for 9.9.9\n");
   // Nothing staged is left beside the executable.
   expect((await readdir(app.bin)).sort()).toEqual(["openhack", "openhack-licenses"]);
@@ -82,7 +95,7 @@ test("an update is downloaded, checked, and swapped in for the running executabl
 
 test("a download that does not match its checksum changes nothing", async () => {
   const app = await release("9.9.9", { checksum: "0".repeat(64) });
-  const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, keys });
+  const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, automatic: async () => true, keys });
   await expect(updater.install()).rejects.toThrow("did not match its published checksum");
   expect(await readFile(app.execPath, "utf8")).toContain("echo old");
   expect(await readdir(app.bin)).toEqual(["openhack"]);
@@ -93,7 +106,7 @@ test("a release OpenHack did not sign is not installed, even when its checksum m
   // Someone able to publish a release can publish a matching checksum beside it, but cannot sign it.
   for (const signature of ["none", "stranger"] as const) {
     const app = await release("9.9.9", { signature });
-    const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, keys });
+    const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, automatic: async () => true, keys });
     await expect(updater.install()).rejects.toThrow(signature === "none" ? "has no OpenHack signature" : "is not signed by OpenHack");
     expect(await readFile(app.execPath, "utf8")).toContain("echo old");
     expect(await readdir(app.bin)).toEqual(["openhack"]);
@@ -111,7 +124,7 @@ test("a release OpenHack did not sign is not installed, even when its checksum m
 
 test("an oversized signature file is dropped instead of being read into memory", async () => {
   const app = await release("9.9.9", { signature: "endless" });
-  const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, keys });
+  const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, automatic: async () => true, keys });
   await expect(updater.install()).rejects.toThrow("A release file is larger than expected.");
   expect(app.served()).toBeLessThan(1024 * 1024);
   expect(await readFile(app.execPath, "utf8")).toContain("echo old");
@@ -119,17 +132,17 @@ test("an oversized signature file is dropped instead of being read into memory",
 
 test("a download that reports another version is not installed", async () => {
   const app = await release("9.9.9", { prints: "1.0.0" });
-  const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, keys });
+  const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, automatic: async () => true, keys });
   await expect(updater.install()).rejects.toThrow("did not start on this system");
   expect(await readFile(app.execPath, "utf8")).toContain("echo old");
 });
 
 test("the newest version is not installed again, and a source checkout is never replaced", async () => {
   const app = await release("2.1.0");
-  const current = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, keys });
+  const current = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, automatic: async () => true, keys });
   expect((await current.view()).available).toBe(false);
   await expect(current.install()).rejects.toThrow("already up to date");
-  const source = new Updater({ home: app.home, version: "2.0.0", standalone: false, execPath: app.execPath, target: "test-x64", fetch: app.fake, keys });
+  const source = new Updater({ home: app.home, version: "2.0.0", standalone: false, execPath: app.execPath, target: "test-x64", fetch: app.fake, automatic: async () => true, keys });
   expect(await source.view()).toMatchObject({ available: true, canInstall: false, reason: "This copy runs from source. Update it with git." });
   await expect(source.install()).rejects.toThrow("curl -fsSL https://install.openhack.com | sh");
   expect(await readFile(app.execPath, "utf8")).toContain("echo old");
@@ -143,7 +156,7 @@ test("with automatic checks off nothing is asked until the person asks, and one 
   expect((await off.view({ check: true })).latest).toBe("9.9.9");
   expect(app.requests).toHaveLength(1);
   // A second copy reads the saved answer instead of asking again.
-  const next = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, keys });
+  const next = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: app.fake, automatic: async () => true, keys });
   expect((await next.view()).latest).toBe("9.9.9");
   expect(app.requests).toHaveLength(1);
 });
@@ -152,7 +165,7 @@ test("a failed check says so and keeps the last known version", async () => {
   const app = await release("9.9.9");
   let down = false;
   const flaky = (async (input: RequestInfo | URL) => { if (down) throw new Error("fetch failed"); return app.fake(input); }) as typeof fetch;
-  const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: flaky, keys });
+  const updater = new Updater({ home: app.home, version: "2.1.0", standalone: true, execPath: app.execPath, target: "test-x64", fetch: flaky, automatic: async () => true, keys });
   expect((await updater.view()).latest).toBe("9.9.9");
   down = true;
   const view = await updater.view({ check: true });

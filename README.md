@@ -207,9 +207,31 @@ openhack pentest resume <pentest-id> <run-id> --confirm-authorized
 
 `--config` accepts both the dashboard's camelCase engagement input and the engine's
 snake_case engagement file. `--dry-run` prints the consent summary and validates the input
-without sending traffic. Exit codes: `0` complete, `1` failed/invalid, `2` a finding meets
-`--fail-on`, `130` cancelled. The CLI reuses the same local pentest service, consent record
-and engine launcher as the dashboard.
+without sending traffic. Previews omit usernames, passwords and header values. A saved ID
+uses its recorded options. Change the engagement and confirm authorization before changing scope.
+The CLI and dashboard share the run owner and stop requests. A pending stop needs confirmation
+from that owner. The recorded target and scope stay with the run after an edit.
+
+A complete assessment exits with `0`. Failed, invalid, paused or incomplete assessments exit with
+`1`. A validated finding meeting `--fail-on` exits with `2`. Cancellation exits with `130`.
+Automatic comparison uses an earlier complete run with the same target and scope. Missing findings
+are reported as `notObserved` unless explicitly triaged as resolved. Incomplete comparisons are
+inconclusive. Pending results are excluded from confirmed SARIF results.
+
+## Mobile
+
+Open **Mobile** to import Android build inventories, inspect manifest declarations and native
+libraries, and compare APK versions. JSON import works offline without an account or Docker.
+For single APKs and optional Ghidra symbol inventories, see the [Mobile guide](mobile/README.md)
+and the fixed adapters included in `dist/mobile` in the Bun package. The app never installs or
+launches the APK. Only review software you own or have permission to inspect.
+
+```sh
+openhack mobile import inventory.json
+openhack mobile list --json
+openhack mobile diff <baseline-id> <build-id>
+openhack mobile report <build-id> --json
+```
 
 ## Terminal commands
 

@@ -1,5 +1,6 @@
+import { expectPrivate, makeLink } from "./platform";
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { atomicJson, privateDirectory, processLock, readRegular } from "../src/core/files";
@@ -24,18 +25,33 @@ test("atomic writes preserve old data on serialization failure and refuse symlin
   expect((await readdir(root)).filter(name => name.endsWith(".tmp"))).toEqual([]);
   await atomicJson(path, { value: "replacement" });
   expect(JSON.parse(await readFile(path, "utf8"))).toEqual({ value: "replacement" });
-  expect((await stat(path)).mode & 0o777).toBe(0o600);
+  await expectPrivate(path, 0o600);
   const alias = join(root, "alias.json");
-  await symlink(path, alias);
+  await makeLink(path, alias);
   await expect(atomicJson(alias, { value: "bad" })).rejects.toThrow("regular files");
   expect(JSON.parse(await readFile(path, "utf8"))).toEqual({ value: "replacement" });
+});
+
+test("a polling reader sees whole snapshots while the writer publishes the final state", async () => {
+  const path = join(await fixture(), "chat.json");
+  const snapshot = (step: number) => ({step, content: String(step).repeat(4096)});
+  await atomicJson(path, snapshot(0));
+  const read = async () => {
+    const data = JSON.parse(await readRegular(path));
+    expect(data).toEqual(snapshot(data.step));
+    return data.step;
+  };
+  for (let step = 1; step <= 24; step++) {
+    await Promise.all([atomicJson(path, snapshot(step)), read(), read(), read()]);
+  }
+  expect(await read()).toBe(24);
 });
 
 test("private directory creation refuses links without changing the target permissions", async () => {
   const root = await fixture(), target = join(root, "target"), alias = join(root, "alias");
   await mkdir(target, { mode: 0o755 });
   const originalMode = (await stat(target)).mode;
-  await symlink(target, alias);
+  await makeLink(target, alias);
   await expect(privateDirectory(alias)).rejects.toThrow("real directory");
   expect((await stat(target)).mode).toBe(originalMode);
 });

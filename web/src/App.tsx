@@ -1,6 +1,6 @@
 import { Button } from "./components/controls/Button";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PanelLeftClose, PanelLeftOpen, Search } from "./components/nucleo-icons";
+import { File as BuildIcon, PanelLeftClose, PanelLeftOpen, Search } from "./components/nucleo-icons";
 import { GlobalShortcuts, MOD, NAV_SHORTCUT_LETTERS, ShortcutHint, isMac } from "./components/Shortcuts";
 import { FindPalette } from "./components/FindPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -30,6 +30,7 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ProPage } from "./pages/ProPage";
 import { HomePage } from "./pages/HomePage";
+import { MobilePage } from "./pages/MobilePage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { PentestsPage } from "./pages/pentests/PentestsPage";
 import { projectOptions } from "./project-options";
@@ -37,8 +38,8 @@ import { Onboarding } from "./components/Onboarding";
 import { useRequestGate } from "./use-request-gate";
 import { hashParts, replaceRoute } from "./url-state";
 
-export type Page = "home" | "dashboard" | "scans" | "findings" | "pentests" | "projects" | "pro" | "settings";
-const PAGES: readonly Page[] = ["dashboard", "scans", "findings", "pentests", "projects", "pro", "settings"];
+export type Page = "home" | "dashboard" | "scans" | "findings" | "pentests" | "mobile" | "projects" | "pro" | "settings";
+const PAGES: readonly Page[] = ["dashboard", "scans", "findings", "pentests", "mobile", "projects", "pro", "settings"];
 function decode(value?: string) {
   if (!value) return undefined;
   try {
@@ -78,6 +79,7 @@ const NAV_ITEMS = [
   { page: "scans", label: "Scans", Icon: IconNavScans },
   { page: "findings", label: "Findings", Icon: IconNavShield },
   { page: "pentests", label: "Pentests", Icon: IconNavPentests },
+  { page: "mobile", label: "Mobile", Icon: BuildIcon },
   { page: "projects", label: "Projects", Icon: IconNavProjects },
 ] as const;
 
@@ -401,6 +403,7 @@ export function App() {
               refresh={refresh}
             />
           )}
+          {route.page === "mobile" && <MobilePage />}
           {route.page === "pentests" && (
             <PentestsPage id={route.id} sub={route.sub} extra={route.extra} more={route.more} refreshFindings={refresh} projects={pentestProjects} />
           )}

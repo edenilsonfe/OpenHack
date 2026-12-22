@@ -1,8 +1,8 @@
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { atomicJson, dataHome, isMissing, privateDirectory, processLock, regularDirectory } from "./files";
+import { assertPrivateWindowsPath, atomicJson, dataHome, isMissing, privateDirectory, processLock, regularDirectory } from "./files";
 import { LEGACY_CUSTOM_ID } from "../shared/providers";
 
 export const credentialProviders = ["openai", "anthropic", "morph"] as const;
@@ -22,11 +22,14 @@ export async function readCredentials(home?: string): Promise<ApiCredentials> {
   const directory = dataHome(home);
   try {
     await regularDirectory(directory);
-    const file = await open(join(directory, "credentials.json"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const path = join(directory, "credentials.json");
+    if (process.platform === "win32" && (await lstat(path)).isSymbolicLink()) throw new Error("Saved credentials must be a regular file.");
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = await file.stat();
-      if (!info.isFile()) throw new Error("Saved credentials must be a regular file.");
-      if (process.platform !== "win32" && (info.mode & 0o077) !== 0) throw new Error("Saved credentials must have owner-only permissions (chmod 600).");
+      if (!info.isFile() || info.nlink !== 1) throw new Error("Saved credentials must be a regular file.");
+      if (process.platform === "win32") await assertPrivateWindowsPath(path);
+      else if ((info.mode & 0o077) !== 0) throw new Error("Saved credentials must have owner-only permissions (chmod 600).");
       if (info.size > 20_000) throw new Error("Saved credentials file is invalid. Reconfigure your API connections.");
       const text = await file.readFile("utf8");
       try {
@@ -58,6 +61,7 @@ export async function saveCredential(home: string | undefined, provider: Credent
   if (!parsed.success) throw new Error("Enter a nonempty API key without whitespace or control characters.");
   const directory = dataHome(home);
   await privateDirectory(directory);
+  if (process.platform === "win32") await assertPrivateWindowsPath(directory);
   const release = await processLock(join(directory, "credentials.lock"));
   try {
     const credentials = await readCredentials(directory);
@@ -69,6 +73,7 @@ export async function removeCredential(home: string | undefined, provider: Crede
   slotSchema.parse(provider);
   const directory = dataHome(home);
   await privateDirectory(directory);
+  if (process.platform === "win32") await assertPrivateWindowsPath(directory);
   const release = await processLock(join(directory, "credentials.lock"));
   try {
     const credentials = await readCredentials(directory);

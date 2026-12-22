@@ -55,11 +55,12 @@ test("changedFilesSince returns modified and untracked files relative to root or
   await writeFile(join(root, "src", "added file.ts"), "export const added = true;\n");
   await writeFile(join(root, "sub", "inside.ts"), "export const inside = 2;\n");
 
+  await writeFile(join(root, "sub", "new.ts"), "export const added = 1;\n");
   const fromRoot = await changedFilesSince(root, "main");
-  expect([...fromRoot].sort()).toEqual(["src/added file.ts", "src/modified.ts", "sub/inside.ts"]);
+  expect([...fromRoot].sort()).toEqual(["src/added file.ts", "src/modified.ts", "sub/inside.ts", "sub/new.ts"]);
 
   const fromSub = await changedFilesSince(join(root, "sub"), "main");
-  expect([...fromSub]).toEqual(["inside.ts"]);
+  expect([...fromSub].sort()).toEqual(["inside.ts", "new.ts"]);
 
   await expect(changedFilesSince(root, "nonexistent-ref")).rejects.toThrow("Unknown git ref");
 });

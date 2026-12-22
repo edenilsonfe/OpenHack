@@ -1,0 +1,40 @@
+.mobile-page { overflow: hidden; }
+.mobile-page .pagebar { flex-wrap: wrap; }
+.mobile-body {
+  width: 100%; max-width: 1600px; margin: 0 auto; padding: 4px 32px 64px; overflow: auto;
+  font-size: 13px; line-height: 1.55; overflow-wrap: anywhere;
+}
+.mobile-body h2 { font-size: 15px; font-weight: 550; margin: 0 0 4px; }
+.mobile-body p { margin: 6px 0; }
+.mobile-body code { font-size: 12px; display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mobile-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.mobile-row > :first-child { min-width: 0; max-width: 100%; }
+.mobile-body .actions { flex-wrap: wrap; }
+.mobile-controls { margin: 20px 0; }
+.mobile-body .control-select { max-width: 100%; }
+.mobile-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(135px,1fr)); gap: 12px; margin: 18px 0; }
+.mobile-metrics > div { background: var(--raised-2); padding: 12px 16px; border-radius: 9px; }
+.mobile-metrics strong { display: block; font-size: 18px; font-weight: 550; font-variant-numeric: tabular-nums; }
+.mobile-identity { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 5px 16px; color: var(--fg-2); }
+.mobile-identity code { color: var(--fg); }
+.mobile-section { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 22px; }
+.mobile-list { border-bottom: 1px solid var(--line); }
+.mobile-list:last-child { border-bottom: 0; }
+.mobile-list summary { cursor: pointer; padding: 9px 0; }
+.mobile-list summary:hover { color: var(--fg-2); }
+.mobile-list[open] { padding-bottom: 10px; }
+.mobile-list > code, .mobile-list > .mobile-list { margin-left: 18px; }
+.mobile-guide, .mobile-review { background: var(--raised-2); border-radius: 9px; padding: 12px 16px; margin-top: 12px; }
+.mobile-guide summary { cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.mobile-guide summary::after { content: "+"; margin-left: auto; }
+.mobile-guide[open] summary::after { content: "−"; }
+.mobile-guide code { padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.mobile-review label { display: flex; gap: 8px; margin: 12px 0 2px; align-items: center; }
+.mobile-delta { margin-top: 14px; }
+.mobile-added { color: var(--success); }
+.mobile-removed { color: var(--danger); }
+@media (max-width: 640px) {
+  .mobile-body { padding: 0 16px 48px; }
+  .mobile-identity { grid-template-columns: 1fr; }
+  .mobile-page .pagebar { padding: 20px 16px 12px; }
+}

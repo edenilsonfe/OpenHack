@@ -7,6 +7,11 @@ function contained(root: string, candidate: string): boolean {
   return path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
 }
 
+async function regularAsset(path: string) {
+  const file = await stat(path);
+  return file.isFile() && file.nlink === 1;
+}
+
 /** Resolves only regular assets inside the built dashboard, including symlink checks. */
 export async function dashboardFile(webDir: string, pathname: string, embedded = false): Promise<string | null> {
   let decoded: string;
@@ -23,8 +28,8 @@ export async function dashboardFile(webDir: string, pathname: string, embedded =
   const candidate = resolve(root, `.${decoded}`);
   if (!contained(root, candidate)) return null;
   const requested = await realpath(candidate).catch(() => null);
-  if (requested && contained(root, requested) && (await stat(requested)).isFile()) return requested;
+  if (requested && contained(root, requested) && await regularAsset(requested)) return requested;
   if (extname(decoded)) return null;
   const index = await realpath(resolve(root, "index.html")).catch(() => null);
-  return index && contained(root, index) && (await stat(index)).isFile() ? index : null;
+  return index && contained(root, index) && await regularAsset(index) ? index : null;
 }

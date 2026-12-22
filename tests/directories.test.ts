@@ -1,5 +1,6 @@
+import { denyRead, makeLink } from "./platform";
 import { afterEach, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
 import { DirectoryListingError, listDirectories } from "../src/server/directories";
@@ -17,9 +18,9 @@ async function fixture() {
   roots.push(root);
   await Promise.all(["zebra", "Alpha", "project10", "project2", ".hidden"].map(name => mkdir(join(root, name))));
   await writeFile(join(root, "private.txt"), "File contents are not part of folder listings.");
-  await symlink(join(root, "Alpha"), join(root, "linked-folder"));
-  await symlink(join(root, "private.txt"), join(root, "linked-file"));
-  await symlink(join(root, "missing"), join(root, "broken-link"));
+  await makeLink(join(root, "Alpha"), join(root, "linked-folder"));
+  await makeLink(join(root, "private.txt"), join(root, "linked-file"));
+  await makeLink(join(root, "missing"), join(root, "broken-link"));
   return root;
 }
 
@@ -61,17 +62,19 @@ test("rejects missing folders, files, invalid paths, and reports permission fail
   await expect(listDirectories({ path: "relative/folder" })).rejects.toThrow("absolute folder path");
   await expect(listDirectories({ path: "/bad\0path" })).rejects.toThrow("absolute folder path");
   // Removing file read permission has no effect: listings only inspect directory metadata.
-  await chmod(join(root, "private.txt"), 0o000);
-  expect((await listDirectories({ path: root })).directories).toHaveLength(5);
-  await chmod(join(root, "Alpha"), 0o000);
+  const restoreFile = await denyRead(join(root, "private.txt"));
   try {
-    if (process.getuid?.() !== 0) {
+    expect((await listDirectories({ path: root })).directories).toHaveLength(5);
+  } finally { await restoreFile(); }
+  const restoreDirectory = await denyRead(join(root, "Alpha"));
+  try {
+    if (process.platform === "win32" || process.getuid?.() !== 0) {
       const error = await listDirectories({ path: join(root, "Alpha") }).catch(error => error);
       expect(error).toBeInstanceOf(DirectoryListingError);
       expect(error.status).toBe(403);
       expect(error.message).toContain("permission");
     }
-  } finally { await chmod(join(root, "Alpha"), 0o700); }
+  } finally { await restoreDirectory(); }
 });
 
 test("folder listing HTTP endpoint requires local origin, JSON, and dashboard header", async () => {

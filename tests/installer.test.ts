@@ -2,7 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+
+const windows = process.platform === "win32";
+const bash = windows ? resolve(dirname(Bun.which("git") ?? ""), "../bin/bash.exe") : "/bin/sh";
+function shellPath(path: string) {
+  return windows ? path.replaceAll("\\", "/").replace(/^([a-zA-Z]):\//, (_, drive) => "/" + drive.toLowerCase() + "/") : path;
+}
 
 const roots: string[] = [];
 const installer = resolve(import.meta.dir, "../install.sh");
@@ -24,7 +30,10 @@ async function fixture(os = "Darwin", arch = "arm64", missingBinary = false) {
   const digest = createHash("sha256").update(await readFile(archive)).digest("hex");
   const checksum = join(root, "checksum");
   await writeFile(checksum, `${digest}  ${name}.tar.gz\n`);
+  const script = join(root, "install.sh");
+  await writeFile(script, (await readFile(installer, "utf8")).replaceAll("\r\n", "\n"));
   const scripts = {
+    chmod: '#!/bin/sh\nprintf "%s\\n" "$1" >> "$TEST_MODE_LOG"\nexec /usr/bin/chmod "$@"\n',
     uname: '#!/bin/sh\nif [ "$1" = -s ]; then printf "%s\\n" "$TEST_OS"; else printf "%s\\n" "$TEST_ARCH"; fi\n',
     ldd: '#!/bin/sh\nprintf "%s\\n" "${TEST_LIBC:-glibc}"\n',
     curl: `#!/bin/sh
@@ -37,13 +46,20 @@ case "$url" in *.sha256\\?download=1) cp "$TEST_CHECKSUM" "$dest" ;; *) cp "$TES
 `,
   };
   for (const [name, body] of Object.entries(scripts)) {
-    await writeFile(join(mocks, name), body); await chmod(join(mocks, name), 0o755);
+    if (name === "chmod" && !windows) continue;
+    await writeFile(join(mocks, name), body.replaceAll("\r\n", "\n")); await chmod(join(mocks, name), 0o755);
   }
   const log = join(root, "urls");
-  const env = { ...process.env, HOME: home, PATH: `${mocks}:${process.env.PATH}`, TEST_OS: os, TEST_ARCH: arch,
-    TEST_ARCHIVE: archive, TEST_CHECKSUM: checksum, TEST_URL_LOG: log, TEST_DOWNLOAD_FAIL: "", TEST_LIBC: "glibc" };
+  const env = { ...process.env, TEST_HOME: shellPath(home), TEST_TOOLS: shellPath(mocks), TEST_OS: os, TEST_ARCH: arch,
+    TEST_ARCHIVE: shellPath(archive), TEST_CHECKSUM: shellPath(checksum), TEST_URL_LOG: shellPath(log),
+    TEST_MODE_LOG: shellPath(join(root, "mode")), TEST_TMP: shellPath(root), TEST_DOWNLOAD_FAIL: "", TEST_LIBC: "glibc" };
   async function run(args: string[] = [], extra = {}) {
-    const child = Bun.spawn(["/bin/sh", installer, ...args], { env: { ...env, ...extra }, stdout: "pipe", stderr: "pipe" });
+    // Set PATH after Git Bash converts the inherited Windows environment.
+    // Fail closed if curl would resolve to anything except our fake.
+    const setup = 'export HOME="$TEST_HOME" TMPDIR="$TEST_TMP" PATH="$TEST_TOOLS:/usr/bin:/bin"; ' +
+      '[ "$(command -v curl)" = "$TEST_TOOLS/curl" ] || exit 99; exec /bin/sh "$@"';
+    const command = [bash, ...(windows ? ["--noprofile", "--norc"] : []), "-c", setup, "installer", shellPath(script), ...args.map(shellPath)];
+    const child = Bun.spawn(command, { env: { ...env, ...extra }, stdout: "pipe", stderr: "pipe" });
     const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     return { code, out, err };
   }
@@ -54,10 +70,11 @@ for (const [os, arch, target] of [["Darwin", "arm64", "darwin-arm64"], ["Darwin"
   test(`installer verifies and installs ${target} without executing it`, async () => {
     const f = await fixture(os, arch);
     const result = await f.run();
-    expect(result.code).toBe(0);
+    expect(result.code, result.err).toBe(0);
     const binary = join(f.home, ".local/bin/openhack");
     expect(await readFile(binary, "utf8")).toContain("must not be run");
-    expect((await stat(binary)).mode & 0o777).toBe(0o755);
+    if (windows) expect((await readFile(join(f.root, "mode"), "utf8")).trim()).toBe("755");
+    else expect((await stat(binary)).mode & 0o777).toBe(0o755);
     expect(await readFile(join(f.home, ".local/bin/openhack-licenses/BUN-LICENSE.md"), "utf8")).toContain("license fixture");
     expect(await readFile(f.log, "utf8")).toContain(`/releases/download/v2.1.1/openhack-2.1.1-${target}.tar.gz`);
     expect(result.out).toContain('export PATH="$HOME/.local/bin:$PATH"');

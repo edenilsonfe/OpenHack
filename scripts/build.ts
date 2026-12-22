@@ -26,6 +26,13 @@ await cp(engine, "dist/pentest-engine", {
   filter: source => !/(^|[/\\])(tests|__pycache__|\.pytest_cache|\.venv|runs)([/\\]|$)/.test(relative(engine, source)),
 });
 
+// Only the fixed offline adapters and build instructions. Never package user-supplied tools or APKs.
+await rm("dist/mobile", { recursive: true, force: true });
+await mkdir("dist/mobile", { recursive: true });
+for (const name of ["worker.py", "MobileInventory.java", "Dockerfile", ".dockerignore", "README.md"]) {
+  await cp("mobile/" + name, "dist/mobile/" + name);
+}
+
 if (args.includes("--standalone") || all || targetArg) {
   const webDir = resolve("dist/web");
   const files = [...new Bun.Glob("**/*").scanSync({ cwd: webDir, onlyFiles: true })].sort();

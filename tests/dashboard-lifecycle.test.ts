@@ -1,5 +1,6 @@
+import { expectPrivate, makeLink } from "./platform";
 import { afterEach, expect, test } from "bun:test";
-import { link, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalWorkspace } from "../src/core/workspace";
@@ -32,7 +33,7 @@ test("managed foreground status and authenticated shutdown keep the token privat
   managed.push(app);
   expect((await getDashboardStatus(app.workspace, app.port)).state).toBe("running");
   const runtime = JSON.parse(await readFile(app.record, "utf8"));
-  expect((await stat(app.record)).mode & 0o777).toBe(0o600);
+  await expectPrivate(app.record, 0o600);
   expect(runtime.token).toHaveLength(64);
   const health = await fetch(`${app.url}/api/health`).then(response => response.json());
   expect(health.instanceId).toBe(runtime.instanceId);
@@ -108,7 +109,7 @@ test("starts a detached dashboard with private logs and stops its exact instance
   managed.push(app);
   const first = JSON.parse(await readFile(app.record, "utf8"));
   expect(first.pid).not.toBe(process.pid);
-  expect((await stat(join(app.home, `dashboard-${app.port}.log`))).mode & 0o777).toBe(0o600);
+  await expectPrivate(join(app.home, `dashboard-${app.port}.log`), 0o600);
   expect((await startDashboardBackground(app.workspace, app.port, { entrypoint, open: false })).state).toBe("running");
   expect(JSON.parse(await readFile(app.record, "utf8")).instanceId).toBe(first.instanceId);
   expect((await stopDashboard(app.workspace, app.port)).state).toBe("stopped");
@@ -118,7 +119,7 @@ test("refuses symlink log targets before spawning a background process", async (
   const app = await fixture();
   const protectedPath = join(app.home, "protected.txt");
   await writeFile(protectedPath, "unchanged");
-  await symlink(protectedPath, join(app.home, `dashboard-${app.port}.log`));
+  await makeLink(protectedPath, join(app.home, `dashboard-${app.port}.log`));
   await expect(startDashboardBackground(app.workspace, app.port, { entrypoint: "missing.ts", open: false })).rejects.toThrow();
   expect(await readFile(protectedPath, "utf8")).toBe("unchanged");
   expect((await getDashboardStatus(app.workspace, app.port)).state).toBe("stopped");

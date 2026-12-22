@@ -12,6 +12,7 @@
     "dist/cli.js",
     "dist/web",
     "dist/pentest-engine",
+    "dist/mobile",
     "README.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md"

@@ -25,6 +25,7 @@ const PAGES: { page: Page; label: string; icon: ReactNode }[] = [
   { page: "dashboard", label: "Dashboard", icon: <IconNavOverview size={16} /> },
   { page: "scans", label: "Scans", icon: <IconNavScans size={16} /> },
   { page: "findings", label: "Findings", icon: <IconNavShield size={16} /> },
+  { page: "mobile", label: "Mobile", icon: <File size={16} /> },
   { page: "pentests", label: "Pentests", icon: <IconNavPentests size={16} /> },
   { page: "projects", label: "Projects", icon: <IconNavProjects size={16} /> },
   { page: "pro", label: "OpenHack Pro", icon: <GroundMark size={16} /> },

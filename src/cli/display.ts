@@ -12,6 +12,7 @@ export function printFindings(findings: FindingRecord[]) {
 }
 export function printScan(scan: Report) {
   console.log(`${safe(scan.project)} · ${scan.state}\nScan: ${safe(scan.id)}\nPath: ${safe(scan.root)}\nProvider: ${providerLabel(scan.provider ?? "openai")}\nModel: ${safe(scan.model)}\nFiles: ${scan.inventory.files} · Findings: ${scan.findings.length}\nTokens: ${(scan.usage.input + scan.usage.output).toLocaleString("en-US")} · Estimated cost: ${scan.usage.costUsd === undefined ? "unknown" : scan.usage.costUsd > 0 && scan.usage.costUsd < 0.01 ? "<$0.01" : `$${scan.usage.costUsd.toFixed(2)}`}\n${safe(scan.phase)}`);
+  if (scan.execution?.maxScanTokens) console.log("Token limit per run or resume · " + scan.execution.maxScanTokens.toLocaleString("en-US"));
   if (scan.error) console.log(`Error: ${safe(scan.error)}`);
   for (const finding of scan.findings) console.log(`  ${finding.severity.toUpperCase()} [${finding.validation}] ${safe(finding.title)} (${safe(finding.file)}:${finding.line})`);
 }

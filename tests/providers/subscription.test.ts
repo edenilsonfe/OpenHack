@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { stat, mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { stat, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -9,6 +9,17 @@ import { parseAnswer, inspectEvent, createClaudeProtocolMonitor, ClaudeSourceReq
 import { scanTools, parseScanToolArguments, type ScanToolName, type ScanToolCall } from "../../src/harnesses/code-scanning/tools";
 import { reconSchema } from "../../src/harnesses/code-scanning/types";
 import type { AgentOptions } from "../../src/harnesses/code-scanning/openai";
+
+// Launch the current runtime by absolute path so these tests cannot resolve a
+// real provider CLI on PATH. Only the fixture stands in for a provider name.
+function testProcess(cwd: string, program: string) {
+  return { command: process.execPath as CliRequest["command"], args: ["-e", program], cwd, env: subscriptionEnvironment() };
+}
+
+function eventProcess(cwd: string, lines: string[], hang = false) {
+  const data = lines.join("\n") + (hang ? "\n" : "");
+  return testProcess(cwd, `process.stdout.write(${JSON.stringify(data)});${hang ? "setTimeout(() => {}, 30000)" : ""}`);
+}
 
 const schema = z.object({summary: z.string()});
 function options(overrides: Partial<AgentOptions<z.infer<typeof schema>>> = {}): AgentOptions<z.infer<typeof schema>> {
@@ -109,10 +120,9 @@ describe("subscription CLI adapter", () => {
   test("subprocess cancellation terminates a resistant child group and waits for close", async () => {
     const directory = await mkdtemp(join(tmpdir(), "openhack-process-test-"));
     try {
-      await writeFile(join(directory, "codex"), "#!/bin/sh\ntrap '' TERM\necho ready\n/bin/sleep 30\n", {mode: 0o700});
       const abort = new AbortController();
       const started = Date.now();
-      const promise = runCli({command: "codex", args: [], cwd: directory, env: {...subscriptionEnvironment(), PATH: directory}, signal: abort.signal, onStdoutLine(line) {if (line === "ready") abort.abort();}});
+      const promise = runCli({...testProcess(directory, 'process.on("SIGTERM", () => {}); console.log("ready"); setTimeout(() => {}, 30000)'), signal: abort.signal, onStdoutLine(line) {if (line === "ready") abort.abort();}});
       await expect(promise).rejects.toThrow("cancelled");
       expect(Date.now() - started).toBeLessThan(12000);
     } finally { await rm(directory, {recursive: true, force: true}); }
@@ -204,9 +214,15 @@ test("cancellation also kills descendants that closed their inherited pipes", as
   const directory = await mkdtemp(join(tmpdir(), "openhack-orphan-test-"));
   let pid: number | undefined;
   try {
-    await writeFile(join(directory, "codex"), "#!/bin/sh\n/bin/sh -c 'trap \"\" TERM; exec /bin/sleep 30' </dev/null >/dev/null 2>&1 &\necho $! > child.pid\necho ready\n/bin/sleep 30\n", {mode: 0o700});
     const abort = new AbortController();
-    await expect(runCli({command: "codex", args: [], cwd: directory, env: {...subscriptionEnvironment(), PATH: directory}, signal: abort.signal, onStdoutLine(line) {if (line === "ready") abort.abort();}})).rejects.toThrow("cancelled");
+    await expect(runCli({...testProcess(directory, `
+      const child = Bun.spawn([process.execPath, "-e", 'process.on("SIGTERM", () => {}); setTimeout(() => {}, 30000)'], {
+        stdin: "ignore", stdout: "ignore", stderr: "ignore",
+      });
+      await Bun.write("child.pid", String(child.pid));
+      console.log("ready");
+      setTimeout(() => {}, 30000);
+    `), signal: abort.signal, onStdoutLine(line) {if (line === "ready") abort.abort();}})).rejects.toThrow("cancelled");
     pid = Number(await readFile(join(directory, "child.pid"), "utf8"));
     const alive = async () => {
       try { process.kill(pid!, 0); } catch { return false; }
@@ -419,8 +435,7 @@ test("real subprocess termination preserves the typed source request for safe po
   const directory = await mkdtemp(join(tmpdir(), "openhack-interception-test-"));
   try {
     const line = assistantTools([nativeSourceCall]);
-    await writeFile(join(directory, "claude"), `#!/bin/sh\nprintf '%s\\n' '${isolatedClaudeInit}' '${line}'\n/bin/sleep 30\n`, {mode: 0o700});
-    const failure = await runCli({command: "claude", args: [], cwd: directory, env: {...subscriptionEnvironment(), PATH: directory}, signal: new AbortController().signal, onStdoutLine: createClaudeProtocolMonitor()}).catch(error => error);
+    const failure = await runCli({...eventProcess(directory, [isolatedClaudeInit, line], true), signal: new AbortController().signal, onStdoutLine: createClaudeProtocolMonitor()}).catch(error => error);
     expect(failure).toBeInstanceOf(ClaudeSourceRequest);
     expect((failure as ClaudeSourceRequest).calls).toEqual([{name: "read_file", args: {path: "app.ts", start: 1}}]);
   } finally {await rm(directory, {recursive: true, force: true});}
@@ -443,8 +458,7 @@ test("source interception also handles a final CLI event without a trailing newl
   const directory = await mkdtemp(join(tmpdir(), "openhack-tail-event-test-"));
   try {
     const line = assistantTools([nativeSourceCall]);
-    await writeFile(join(directory, "claude"), `#!/bin/sh\nprintf '%s\\n' '${isolatedClaudeInit}'\nprintf '%s' '${line}'\n`, {mode: 0o700});
-    const failure = await runCli({command: "claude", args: [], cwd: directory, env: {...subscriptionEnvironment(), PATH: directory}, signal: new AbortController().signal, onStdoutLine: createClaudeProtocolMonitor()}).catch(error => error);
+    const failure = await runCli({...eventProcess(directory, [isolatedClaudeInit, line]), signal: new AbortController().signal, onStdoutLine: createClaudeProtocolMonitor()}).catch(error => error);
     expect(failure).toBeInstanceOf(ClaudeSourceRequest);
   } finally {await rm(directory, {recursive: true, force: true});}
 }, 15000);
@@ -473,8 +487,7 @@ test("real buffered tail without newline cannot conceal a conflicting native cal
   try {
     const source = assistantTools([nativeSourceCall]);
     const forbidden = assistantTools([{type: "tool_use", id: "bad", name: "Bash", input: {command: "never"}}]);
-    await writeFile(join(directory, "claude"), `#!/bin/sh\nprintf '%s\\n%s\\n%s' '${isolatedClaudeInit}' '${source}' '${forbidden}'\n`, {mode: 0o700});
-    const failure = await runCli({command: "claude", args: [], cwd: directory, env: {...subscriptionEnvironment(), PATH: directory}, signal: new AbortController().signal, onStdoutLine: createClaudeProtocolMonitor()}).catch(error => error);
+    const failure = await runCli({...eventProcess(directory, [isolatedClaudeInit, source, forbidden]), signal: new AbortController().signal, onStdoutLine: createClaudeProtocolMonitor()}).catch(error => error);
     expect(failure).toBeInstanceOf(ClaudeSourceRequest);
     expect((failure as ClaudeSourceRequest).recoverable).toBe(false);
   } finally {await rm(directory, {recursive: true, force: true});}
@@ -577,8 +590,7 @@ test("real non-newline conflicting tail invalidates known-argument correction", 
   try {
     const source = assistantTools([invalidKnownCall]);
     const forbidden = assistantTools([{type: "tool_use", id: "bad", name: "Bash", input: {command: "never"}}]);
-    await writeFile(join(directory, "claude"), `#!/bin/sh\nprintf '%s\\n%s\\n%s' '${isolatedClaudeInit}' '${source}' '${forbidden}'\n`, {mode: 0o700});
-    const failure = await runCli({command: "claude", args: [], cwd: directory, env: {...subscriptionEnvironment(), PATH: directory}, signal: new AbortController().signal, onStdoutLine: createClaudeProtocolMonitor()}).catch(error => error);
+    const failure = await runCli({...eventProcess(directory, [isolatedClaudeInit, source, forbidden]), signal: new AbortController().signal, onStdoutLine: createClaudeProtocolMonitor()}).catch(error => error);
     expect(failure).toBeInstanceOf(ClaudeSourceCorrection); expect((failure as ClaudeSourceCorrection).recoverable).toBe(false);
   } finally {await rm(directory, {recursive: true, force: true});}
 }, 15000);

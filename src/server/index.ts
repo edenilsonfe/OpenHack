@@ -25,7 +25,7 @@ export type DashboardWorkspace = Pick<LocalWorkspace,
   "getFinding" | "updateFinding" | "startScan" | "resumeScan" | "cancelScan" |
   "configureCredential" | "removeCredential" | "refreshProviders" | "listModels" |
   "listChats" | "getChat" | "createChat" | "sendChatMessage" | "decideChatAction" | "stopChat" | "deleteChat"
-> & { pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"]; account?: DashboardAccount };
+> & { mobile?: LocalWorkspace["mobile"]; pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"]; account?: DashboardAccount };
 
 export type DashboardAccount = Pick<OpenHackAccount, "view" | "startSignIn" | "signOut">;
 
@@ -239,6 +239,36 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
             return json({ chat: await workspace.stopChat(id) });
           }
           throw new HttpError(405, "Method not allowed.");
+        }
+        // Mobile accepts only inventory JSON over loopback. Binary input is local to the CLI.
+        if (path === "/api/mobile" || path.startsWith("/api/mobile/")) {
+          const mobile = workspace.mobile;
+          if (!mobile) throw new HttpError(404, "Mobile is unavailable.");
+          try {
+            if (path === "/api/mobile" && method === "GET") return json(await mobile.list());
+            if (path === "/api/mobile" && method === "POST") return json({ build: await mobile.importInventory(await body(request)) }, 201);
+            const match = path.match(/^\/api\/mobile\/([a-f0-9]{64})(?:\/(symbols|diff))?$/);
+            if (!match) throw new HttpError(404, "Unknown mobile build.");
+            const id = match[1]!, action = match[2];
+            if (!action && method === "GET") return json({ build: await mobile.get(id) });
+            if (action === "symbols" && method === "POST") return json({ build: await mobile.importSymbols(id, await body(request)) });
+            if (action === "diff" && method === "POST") {
+              const input = z.object({ baseline: z.string().regex(/^[a-f0-9]{64}$/), reviewed: z.boolean().optional() }).strict().parse(await body(request));
+              return json({ diff: await mobile.diff(input.baseline, id, input.reviewed) });
+            }
+            if (!action && method === "DELETE") {
+              emptyBodySchema.parse(await body(request));
+              await mobile.remove(id);
+              return json({ removed: id });
+            }
+            throw new HttpError(405, "Method not allowed.");
+          } catch (error) {
+            if (error instanceof HttpError || error instanceof z.ZodError) throw error;
+            if (error instanceof Error && !("code" in error) && /^(Invalid Android|Invalid Ghidra|Review the signing|Cannot compare|APK, library|Conflicting metadata|Inventory exceeds)/.test(error.message)) {
+              throw new HttpError(400, error.message);
+            }
+            throw new HttpError(404, "Could not read or save this mobile inventory.");
+          }
         }
         if (path === "/api/pentests" || path.startsWith("/api/pentests/")) {
           const pentests = workspace.pentests;

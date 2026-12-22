@@ -3,7 +3,8 @@ import { test, expect } from "bun:test";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { newReport, scan } from "../../../src/harnesses/code-scanning/scanner";
+import { executionSchema } from "../../../src/harnesses/code-scanning/types";
+import { initializeExecution, newReport, scan } from "../../../src/harnesses/code-scanning/scanner";
 import { Store } from "../../../src/harnesses/code-scanning/store";
 import type { AgentClient, AgentOptions } from "../../../src/harnesses/code-scanning/openai";
 const recon = { overview: "Fixture", stack: [], entryPoints: [], trustBoundaries: [], risks: [] };
@@ -169,6 +170,15 @@ test("resuming a scan whose earlier requests have no recorded cost keeps the cos
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 20000);
 
+test("an explicit token ceiling survives a serialized checkpoint with no global limit", () => {
+  const report = newReport(".", "test");
+  const execution = initializeExecution(report, { steps: 8, maxScanTokens: 1200 });
+  const restored = executionSchema.parse(JSON.parse(JSON.stringify(execution)));
+  for (const maxScanTokens of [undefined, 1000, 100000]) {
+    expect({ maxScanTokens, ...restored }.maxScanTokens).toBe(1200);
+  }
+});
+
 test("the token limit stops an unpriced model, pauses the scan, keeps paid answers, and Resume completes it", async () => {
   const root = await project(40);
   try {
@@ -193,8 +203,11 @@ test("the token limit stops an unpriced model, pauses the scan, keeps paid answe
     const first = completedNames[0]!;
     expect(report.execution!.tasks.filter(t => t.state === "complete").length).toBeGreaterThan(0);
 
-    report.paused = undefined; (report as { state: string }).state = "running";
-    await scan({ report, store, client, steps: 8, workers: 1, signal: AbortSignal.timeout(15000), onChange() {} });
+    for (let attempt = 0; attempt < 20 && report.state === "partial"; attempt++) {
+      expect(report.execution?.maxScanTokens).toBe(1000);
+      report.paused = undefined; (report as { state: string }).state = "running";
+      await scan({ report, store, client, steps: 8, workers: 1, signal: AbortSignal.timeout(15000), onChange() {} });
+    }
     expect(report.state).toBe("complete");
     // Already-paid answer was kept and not re-run on Resume.
     expect(completedNames.filter(name => name === first)).toHaveLength(1);

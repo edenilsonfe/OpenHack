@@ -1,5 +1,6 @@
+import { expectPrivate } from "./platform";
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalWorkspace } from "../src/core/workspace";
@@ -63,7 +64,7 @@ test("dashboard saves, replaces, and removes private provider keys without retur
       expect(status(result.settings.providers, provider as "openai" | "anthropic")).toMatchObject({ ready: true, credentialSource: "saved", savedKeyConfigured: true });
     }
     expect(await readCredentials(app.home)).toEqual({ openai: secondKey, anthropic: otherKey });
-    expect((await stat(join(app.home, "credentials.json"))).mode & 0o777).toBe(0o600);
+    await expectPrivate(join(app.home, "credentials.json"), 0o600);
     const fresh = new LocalWorkspace({ home: app.home });
     workspaces.push(fresh);
     expect(status((await fresh.getSettings()).providers, "openai").credentialSource).toBe("saved");

@@ -12,6 +12,7 @@ import { parseCli, scanOptions, helpFor, commandName, validateCli } from "./args
 import { printScans, printFindings, printScan, safe } from "./display";
 
 import { startScanProgress } from "./scan-progress";
+import { runMobileCli } from "./mobile";
 import { runPentestCli } from "./pentest";
 import { Docker, type DockerStatus } from "../harnesses/pentest/docker";
 import { DOCKER_INSTALL_URL } from "../shared/pentest";
@@ -84,6 +85,10 @@ export async function runCli(args: string[], injectedWorkspace?: LocalWorkspace)
       console.log(`Restarted the dashboard: ${started.url}`);
     } else if (now.state === "unmanaged") console.log("Restart the dashboard to use the new version.");
     return;
+  }
+  if (command === "mobile") {
+    try { return await runMobileCli(workspace.mobile, values, positionals, json); }
+    finally { await workspace.shutdown(); }
   }
   if (command === "pentest") {
     try {

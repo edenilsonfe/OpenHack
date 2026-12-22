@@ -1,7 +1,31 @@
 import { constants } from "node:fs";
 import { mkdir, lstat, link, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { dirname, join, resolve } from "node:path";
+
+// NTFS does not expose access grants through stat.mode. Query SIDs, independent of
+// the system language. Neither the file contents nor the path are PowerShell code.
+export async function assertPrivateWindowsPath(path: string): Promise<void> {
+  const system = process.env.SystemRoot ?? "C:\\Windows";
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$acl = Get-Acl -LiteralPath $env:OPENHACK_ACL_PATH",
+    "$sid = [System.Security.Principal.SecurityIdentifier]",
+    "if ($acl.GetOwner($sid).Value -ne [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { exit 1 }",
+    "foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) {",
+    "  if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -in 'S-1-1-0','S-1-5-11','S-1-5-32-545') { exit 1 }",
+    "}",
+  ].join("\n");
+  try {
+    await promisify(execFile)(join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+      { env: { SystemRoot: system, OPENHACK_ACL_PATH: path }, windowsHide: true, timeout: 8000 });
+  } catch {
+    throw new Error("Cannot verify owner-only permissions. Check the Windows file owner and access rules.");
+  }
+}
 
 export function dataHome(home?: string): string {
   return resolve(home ?? process.env.OPENHACK_HOME ?? `${homedir()}/.openhack`);
@@ -20,6 +44,9 @@ export async function regularDirectory(path: string): Promise<void> {
   if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`Storage must be a real directory: ${path}`);
 }
 export async function readRegular(path: string, maxBytes = 128 * 1024 * 1024): Promise<string> {
+  return (await readRegularBytes(path, maxBytes)).toString("utf8");
+}
+export async function readRegularBytes(path: string, maxBytes: number): Promise<Buffer> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await handle.stat();
@@ -35,7 +62,7 @@ export async function readRegular(path: string, maxBytes = 128 * 1024 * 1024): P
       if (size > maxBytes) throw new Error("Storage file exceeds its supported size limit.");
       chunks.push(chunk.subarray(0, bytesRead));
     }
-    return Buffer.concat(chunks, size).toString("utf8");
+    return Buffer.concat(chunks, size);
   } finally { await handle.close(); }
 }
 async function syncDirectory(path: string): Promise<void> {
@@ -46,15 +73,28 @@ async function syncDirectory(path: string): Promise<void> {
   finally { await directory.close(); }
 }
 export async function atomicJson(path: string, value: unknown, options: { durable?: boolean } = {}): Promise<void> {
-  const content = `${JSON.stringify(value, null, 2)}\n`;
+  return atomicText(path, `${JSON.stringify(value, null, 2)}\n`, options);
+}
+export async function atomicText(path: string, content: string, options: { durable?: boolean } = {}): Promise<void> {
   const existing = await lstat(path).catch(error => { if (isMissing(error)) return null; throw error; });
-  if (existing && !existing.isFile()) throw new Error("Storage must contain regular files only.");
+  if (existing && (!existing.isFile() || existing.nlink !== 1)) throw new Error("Storage must contain regular files only.");
   const temp = `${path}.${crypto.randomUUID()}.tmp`;
   const handle = await open(temp, "wx", 0o600);
   try {
     try { await handle.writeFile(content); if (options.durable) await handle.sync(); }
     finally { await handle.close(); }
-    await rename(temp, path);
+    // A concurrent Windows reader can briefly block replacement. Never
+    // unlink the old file or expose a partially written snapshot.
+    for (let attempt = 0; ; attempt++) {
+      try { await rename(temp, path); break; }
+      catch (error) {
+        if (process.platform !== "win32" || attempt >= 6 ||
+            !["EPERM", "EACCES", "EBUSY"].some(code => hasCode(error, code))) throw error;
+        await Bun.sleep(5 * 2 ** attempt);
+        const current = await lstat(path).catch(failure => { if (!isMissing(failure)) throw failure; });
+        if (current && (!current.isFile() || current.nlink !== 1)) throw error;
+      }
+    }
     if (options.durable) await syncDirectory(dirname(path));
   } finally { await unlink(temp).catch(() => {}); }
 }
