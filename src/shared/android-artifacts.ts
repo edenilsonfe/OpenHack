@@ -39,6 +39,7 @@ const functionAnalysis = z.object({
   schema: z.literal(1), limited: z.boolean(), omitted: count.optional(), discovered: count.optional(), attempted: count.max(4096).optional(), data: names(symbolName, 20000),
   functions: z.array(z.object({
     name: symbolName, entry: z.string().regex(/^0x[0-9a-f]{1,16}$/), internal: z.literal(true).optional(),
+    calls: names(symbolName,12).optional(),
     i32: expressionSchema.optional(), field: z.enum(["u8", "i32"]).optional(),
   }).strict()).max(1536),
 }).strict();
@@ -54,8 +55,10 @@ export const symbolSchema = z.object({
   if (!row.analysis.data.every(name => names.delete(name))) return false;
   const local = new Set<string>();
   const exported = new Set(row.exports);
+  const targets = new Set(row.analysis.functions.filter(fn=>!fn.internal).map(fn=>fn.name));
   for (const fn of row.analysis.functions) {
     if (fn.i32 && fn.field) return false;
+    if (fn.calls && (fn.internal || fn.calls.some(name=>!targets.has(name)))) return false;
     if (fn.internal) {
       if (fn.name !== "FUN_" + fn.entry.slice(2) || local.has(fn.name) || exported.has(fn.name)) return false;
       local.add(fn.name);

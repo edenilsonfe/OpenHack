@@ -16,4 +16,15 @@ src/harnesses/pentest/engine/runs/
 # Local folders/artifacts for the Docker Compose setup
 projects/*
 !projects/.gitkeep
+mobile/managed/bin/
+mobile/managed/obj/
+fixtures/mobile/android/.gradle/
+fixtures/mobile/android/.kotlin/
+fixtures/mobile/android/build/
+fixtures/mobile/android/jniLibs/
+fixtures/mobile/android/local.properties
+fixtures/mobile/maui/bin/
+fixtures/mobile/maui/obj/
+fixtures/mobile/out/
+fixtures/mobile/mobile_reference/
 

@@ -192,7 +192,7 @@ java -cp build/verify CheckReturns verification/returns.tsv
 
 // A small deterministic ZIP with UTF-8 text and fixed internal paths only.
 // All input here is generated above, never filenames from the analyzed package.
-function zipProject(files: Record<string, string>) {
+export function zipProject(files: Record<string, string>) {
   const data: Buffer[] = [], directory: Buffer[] = [];
   let offset = 0;
   for (const [path, content] of Object.entries(files)) {

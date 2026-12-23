@@ -145,7 +145,7 @@ export function MobileReconstruction({ build, busy, attached, attach, importSymb
   return <section className="rebuild" aria-label="Reconstruct from Ghidra">
     <div className="mobile-row">
       <div>
-        <h2>Reconstruct from Ghidra</h2>
+        <h2>Function Lab · Reconstruct from Ghidra</h2>
         <p className="muted">{index.libraries.length} of {build.inventory.libraries.length} libraries analyzed · {index.declared} identified functions</p>
       </div>
       <div className="actions">

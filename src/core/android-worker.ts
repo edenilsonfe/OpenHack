@@ -4,6 +4,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Docker, toolEnvironment } from "../harnesses/pentest/docker";
 import { INVENTORY_LIMIT } from "../shared/android-artifacts";
+import type { Probe, Reader } from "./mobile/adapter-registry";
+import { PART_LIMIT } from "./mobile/artifact-store";
 
 export type MobileWorker = (input: Buffer, path?: string, signal?: AbortSignal, discover?: boolean) => Promise<unknown>;
 
@@ -28,8 +30,18 @@ export function builderArgs(name: string) {
   return [...sandbox(name), "openhack-mobile-builder:1"];
 }
 
+export function recoveryArgs(name: string, reader: Reader, source: boolean, symbols: number) {
+  return [...sandbox(name), "openhack-mobile-recovery:1", reader, source ? "source" : "index", String(symbols)];
+}
+export const isolatedProbe: Probe = async (reader,input,source,signal,symbols) => {
+  const output = await run(symbols ? Buffer.concat([symbols,input]) : input,signal,"recover",undefined,false,
+    {reader,source,symbols:symbols?.length ?? 0});
+  return JSON.parse(output.toString("utf8"));
+};
+
 export type MobileCompiler = (data: Buffer, signal: AbortSignal) => Promise<Buffer>;
 export const isolatedCompiler: MobileCompiler = (data, signal) => run(data, signal, "compile");
+export const isolatedAppCompiler: MobileCompiler = (data, signal) => run(data, signal, "app");
 
 export const isolatedWorker: MobileWorker = async (input, path, signal, discover = false) => {
   const output = await run(input, signal, "analyze", path, discover);
@@ -37,7 +49,8 @@ export const isolatedWorker: MobileWorker = async (input, path, signal, discover
   catch { throw new Error("The isolated worker returned an invalid inventory."); }
 };
 
-async function run(input: Buffer, signal: AbortSignal | undefined, action: "analyze" | "compile", path?: string, discover = false) {
+async function run(input: Buffer, signal: AbortSignal | undefined, action: "analyze" | "compile" | "recover" | "app", path?: string, discover = false,
+  recovery?: {reader: Reader; source: boolean; symbols: number}) {
   const cli = await new Docker().command();
   if (!cli) throw new Error("Local Docker is unavailable. Import a JSON inventory instead.");
   signal?.throwIfAborted();
@@ -46,7 +59,10 @@ async function run(input: Buffer, signal: AbortSignal | undefined, action: "anal
   // Ignore remote Docker contexts. Never forward the caller's environment to the image.
   const env = toolEnvironment({ PATH: process.env.PATH, HOME: homedir(), USERPROFILE: homedir(),
     SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP });
-  const args = action === "compile" ? builderArgs(name) : workerArgs(name, path, discover);
+  const args = recovery ? recoveryArgs(name,recovery.reader,recovery.source,recovery.symbols)
+    : action === "app" ? [...sandbox(name),"openhack-mobile-app:1"]
+    : action === "compile" ? builderArgs(name) : workerArgs(name, path, discover);
+  const limit = action === "recover" ? PART_LIMIT : action === "app" ? 24 * 1024 * 1024 : INVENTORY_LIMIT;
   const child = spawn(cli, [...prefix, ...args], {
     env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
   });
@@ -62,7 +78,7 @@ async function run(input: Buffer, signal: AbortSignal | undefined, action: "anal
     });
     child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > INVENTORY_LIMIT) abort();
+      if (size > limit) abort();
       else output.push(chunk);
     });
     child.stdin.on("error", () => {}); // Missing image or a worker rejecting input early.

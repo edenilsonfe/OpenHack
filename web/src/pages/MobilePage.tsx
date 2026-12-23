@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApplicationStudio } from "./mobile/ApplicationStudio";
 import type { RecoveredFunction } from "../../../src/shared/ghidra-reconstruction";
 import { MobileReconstruction } from "./MobileReconstruction";
 import { exportReconstruction } from "./mobile-reconstruction";
@@ -193,7 +194,9 @@ export function MobilePage() {
   const [reviewed, setReviewed] = useState(false);
   const [diff, setDiff] = useState<BuildComparison>();
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const busy = working || analyzing;
   const [remove, setRemove] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const selected = useRef<string>("");
@@ -206,7 +209,8 @@ export function MobilePage() {
   const [notice, setNotice] = useState("");
   const [checked, setChecked] = useState<string[]>([]);
   const [attached, setAttached] = useState("");
-  const [reconstruct, setReconstruct] = useState(false);
+  const [area, setArea] = useState<"application"|"inventory"|"lab">("application");
+  const reconstruct = area==="lab";
   const [exporting, setExporting] = useState<"project" | "apk">();
   const session = useRef<{ id: string; buildId: string } | null>(null);
   const operation = useRef<AbortController | null>(null);
@@ -233,6 +237,13 @@ export function MobilePage() {
     void release();
   }
 
+  const trackAnalysis = useCallback((active:boolean, expired=false) => {
+    setAnalyzing(active);
+    if (active) clearTimeout(timer.current);
+    else if (expired) void release();
+    else expireLater();
+  }, []);
+
   async function importFiles(files: File[]) {
     if (busy || !files.length) return;
     await act(async () => {
@@ -246,14 +257,12 @@ export function MobilePage() {
         controller.signal.throwIfAborted();
         const result = await uploadPackage(files, controller.signal, setProgress);
         const libs = result.build.inventory.libraries.length;
-        if (libs) {
-          session.current = { id: result.id, buildId: result.build.id };
-          setAttached(result.build.id);
-          expireLater();
-        }
+        session.current = { id: result.id, buildId: result.build.id };
+        setAttached(result.build.id);
+        expireLater();
         await refresh(result.build.id);
         setMessage(!libs ? "Inventory ready. No native libraries found." : reconstruct && result.build.id === build?.id
-          ? "Package attached. Choose a library to analyze its functions." : "Inventory ready. Select native libraries below to run Ghidra.");
+          ? "Package attached. Choose a library to analyze its functions." : "Inventory ready. Analyze the application or open Inventory to run Ghidra.");
       } catch (e) {
         if (controller.signal.aborted) setMessage("Upload or analysis cancelled.");
         else throw e;
@@ -330,7 +339,7 @@ export function MobilePage() {
     const response = key ? await request<{ build: AndroidBuild }>("/mobile/" + key) : undefined;
     if (seq !== revision.current) return;
     if (session.current && session.current.buildId !== key) void release();
-    if (key !== build?.id) { setMessage(""); setNotice(""); setReconstruct(false); }
+    if (key !== build?.id) { setMessage(""); setNotice(""); setArea("application"); }
     reset(); setBuild(response?.build);
   }
   useEffect(() => {
@@ -401,19 +410,26 @@ export function MobilePage() {
       {message && <div className="mobile-message" role="status"><CheckCircle2 size={15} />{message}</div>}
       {!rows?.length && <details className="mobile-guide">
         <summary><File size={14} /> How local analysis works</summary>
-        <p>Docker runs the SDK and Ghidra images offline. Only inventory data is saved. Files are released when you leave Mobile or after 10 minutes of inactivity.</p>
+        <p>Docker reads packages offline. The inventory and requested analysis are saved locally. Source previews are opt-in. Uploaded files are released when you leave Mobile or after 10 minutes of inactivity.</p>
         <p>Use Import JSON to open an inventory without Docker.</p>
       </details>}
       {build && rows && <>
         <div className="mobile-row mobile-controls">
           <Select aria-label="Android build" value={build.id} disabled={busy} options={options(rows)} prefix="Build" onValueChange={id => act(() => refresh(id))} />
-          {!!build.inventory.libraries.length && <Button className={"button" + (reconstruct ? "" : " primary")} disabled={busy}
-            onClick={() => { setReconstruct(!reconstruct); setMessage(""); setNotice(""); }}>
-            <Code size={14} />{reconstruct ? "Back to inventory" : "Reconstruct from Ghidra"}
-          </Button>}
+          <div className="mobile-modes" role="group" aria-label="Mobile workspace">
+            {(["application","inventory","lab"] as const).map(value=>
+              <Button key={value} className="button" disabled={busy || (value==="lab" && !build.inventory.libraries.length)}
+                aria-pressed={area===value} onClick={() => { setArea(value); setMessage(""); setNotice(""); }}>
+                {value==="lab" && <Code size={14}/>}
+                {value==="inventory" ? "Inventory" : value==="lab" ? "Function Lab" : "Application"}
+              </Button>)}
+          </div>
           <Button className="button" disabled={busy} onClick={() => setRemove(true)} aria-label="Remove inventory"><Trash size={14} /></Button>
         </div>
-        {reconstruct ? <>
+        {area==="application" ? <ApplicationStudio key={build.id} build={build} busy={working}
+          upload={attached===build.id ? session.current?.id : undefined} track={trackAnalysis}
+          attach={()=>picker.current?.click()} baselines={candidates} showInventory={()=>setArea("inventory")} />
+        : reconstruct ? <>
           {progress?.stage === "native" && <AnalysisProgress state={progress} onCancel={cancel} />}
           <MobileReconstruction key={build.id} build={build} busy={busy} attached={attached === build.id}
             attach={() => picker.current?.click()} importSymbols={() => pick(build.id)} analyze={(path, discover) => runGhidra([path], discover)} download={downloadFunctions}
@@ -448,7 +464,7 @@ export function MobilePage() {
         </>}
         <Dialog open={remove} onOpenChange={setRemove}>
           <DialogTitle>Remove saved inventory?</DialogTitle>
-          <p>Delete the metadata and symbols for {build.inventory.packageName} ({build.id.slice(0, 8)}) from OpenHack. The original files stay on your computer.</p>
+          <p>Delete the inventory, symbols, sources, recovered resources, plans and validation results for {build.inventory.packageName} ({build.id.slice(0, 8)}) from OpenHack. Original files and exported projects stay on your computer.</p>
           <div className="actions">
             <Button className="button" onClick={() => setRemove(false)}>Cancel</Button>
             <Button className="button primary" onClick={() => act(async () => {

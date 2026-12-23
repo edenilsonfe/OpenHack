@@ -6,6 +6,7 @@ import ghidra.app.decompiler.DecompileResults;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.FunctionIterator;
+import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.InstructionIterator;
 import ghidra.program.model.symbol.FlowType;
 import java.util.HashSet;
@@ -58,6 +59,16 @@ public class MobileInventory extends HeadlessScript {
             PcodeOp op = node.getDef();
             if (op == null) return false;
             if (op.getOpcode() == PcodeOp.COPY) return emit(op.getInput(0));
+            if (op.getOpcode() == PcodeOp.INT_LEFT) {
+                // A fixed left shift has the same 32-bit projection as a
+                // multiplication by a power of two. Variable shifts stay out.
+                Varnode distance = op.getInput(1);
+                if (!distance.isConstant() || distance.getOffset() < 0 ||
+                        distance.getOffset() > 31 || !emit(op.getInput(0))) return false;
+                tokens.add(Integer.toString(1 << (int) distance.getOffset()));
+                tokens.add("\"mul\"");
+                return true;
+            }
             String operation;
             switch (op.getOpcode()) {
                 case PcodeOp.INT_ADD: operation = "add"; break;
@@ -86,6 +97,7 @@ public class MobileInventory extends HeadlessScript {
                     case PcodeOp.INT_ADD:
                     case PcodeOp.INT_SUB:
                     case PcodeOp.INT_MULT:
+                    case PcodeOp.INT_LEFT:
                         if (op.getOutput() == null || op.getOutput().isAddress()) return null;
                         break;
                     default: return null;
@@ -212,6 +224,33 @@ public class MobileInventory extends HeadlessScript {
         return 0;
     }
 
+    // Keep only direct calls to identified, unique exports. No indirect
+    // guesses, JVM invocation, input strings or new addresses in this list.
+    private String calls(Candidate item, long base, Map<Long, String> known) {
+        if (item.internal) return "";
+        Address start = currentProgram.getImageBase().add(item.entry - base);
+        Function f = currentProgram.getFunctionManager().getFunctionAt(start);
+        if (f == null || f.isExternal() || f.getBody().getNumAddresses() > 8192) return "";
+        InstructionIterator it = currentProgram.getListing().getInstructions(f.getBody(), true);
+        Set<String> calls = new TreeSet<>();
+        int remaining = 512;
+        while (it.hasNext() && remaining-- > 0 && calls.size() < 12) {
+            Instruction instruction = it.next();
+            if (!instruction.getFlowType().isCall() || instruction.getFlowType().isComputed()) continue;
+            for (Address target : instruction.getFlows()) {
+                if (!target.isMemoryAddress() || !target.getAddressSpace().equals(start.getAddressSpace())) continue;
+                Function dest = currentProgram.getFunctionManager().getFunctionAt(target);
+                if (dest != null && dest.isThunk()) {
+                    Function stub = dest.getThunkedFunction(false);
+                    if (stub != null && !stub.isExternal()) target = stub.getEntryPoint();
+                }
+                String name = known.get(target.subtract(currentProgram.getImageBase()) + base);
+                if (name != null && !name.isEmpty()) calls.add(name);
+            }
+        }
+        return calls.isEmpty() ? "" : ",\"calls\":" + array(calls);
+    }
+
     private String functions(Map<String, ElfSymbol> symbols, Set<String> exports, Set<String> data,
                              long base, int omitted, boolean discover) throws Exception {
         List<Candidate> candidates = new ArrayList<>();
@@ -224,6 +263,8 @@ public class MobileInventory extends HeadlessScript {
         candidates.sort(BY_SIZE);
         boolean limited = omitted > 0 || candidates.size() > 512 || (discover && analysisTimeoutOccurred());
         if (candidates.size() > 512) candidates.subList(512, candidates.size()).clear();
+        Map<Long,String> byEntry = new TreeMap<>();
+        for (Candidate f : candidates) byEntry.merge(f.entry,f.name,(left,right) -> "");
         int internalCount = 0;
         if (discover) {
             // Do not infer managed names from addresses or publish Ghidra's
@@ -278,9 +319,14 @@ public class MobileInventory extends HeadlessScript {
                     }
                 }
                 List<String> target = !item.internal ? rows : code != null ? lifted : pending;
+                String references = "";
+                if (discover && !item.internal) {
+                    try { references = calls(item, base, byEntry); }
+                    catch (RuntimeException malformed) { limited = true; }
+                }
                 target.add("{\"name\":\"" + item.name + "\",\"entry\":\"0x" +
                     Long.toHexString(item.entry) + "\"" + (item.internal ? ",\"internal\":true" : "")
-                    + (code == null ? "" : code) + "}");
+                    + references + (code == null ? "" : code) + "}");
             }
         } finally {
             decompiler.dispose();

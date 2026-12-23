@@ -43,7 +43,7 @@ export async function uploadMetadata(file: File, buildId: string, signal: AbortS
   return transfer([file], signal, progress, { buildId: buildId || undefined });
 }
 
-async function transfer(files: File[], signal: AbortSignal, progress: (state: MobileProgress) => void, metadata?: { buildId?: string }) {
+async function chunks(files: File[], signal: AbortSignal, progress: (state: MobileProgress) => void) {
   const sizes = files.map(file => file.size);
   packageSize(sizes);
   const total = sizes.reduce((n, size) => n + size, 0);
@@ -65,6 +65,24 @@ async function transfer(files: File[], signal: AbortSignal, progress: (state: Mo
         progress({ stage: "upload", received, total });
       }
     }
+    signal.throwIfAborted();
+    return {id, base};
+  } catch (error) {
+    await releasePackage(id);
+    throw error;
+  }
+}
+
+export async function uploadSymbols(file:File, signal:AbortSignal, progress:(state:MobileProgress)=>void) {
+  if (file.size<4 || file.size>16*1024*1024 || new DataView(await file.slice(0,4).arrayBuffer()).getUint32(0)!==0x7f454c46) {
+    throw new Error("Choose ELF debug symbols up to 16 MiB.");
+  }
+  return (await chunks([file], signal, progress)).id;
+}
+
+async function transfer(files: File[], signal: AbortSignal, progress: (state: MobileProgress) => void, metadata?: { buildId?: string }) {
+  const {id,base}=await chunks(files,signal,progress);
+  try {
     const stage = metadata ? "metadata" : "inventory";
     progress({ stage });
     const { build } = await request<{ build: AndroidBuild }>(base + "/" + stage, {

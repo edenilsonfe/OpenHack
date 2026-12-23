@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "name": "Instrument bench",
+  "startup": "Home",
+  "destinations": [
+    "Home",
+    "Menu",
+    "Readings",
+    "Details",
+    "Chart",
+    "Report"
+  ],
+  "transitions": [
+    [
+      "Home",
+      "Menu"
+    ],
+    [
+      "Menu",
+      "Readings"
+    ],
+    [
+      "Readings",
+      "Details"
+    ],
+    [
+      "Details",
+      "Chart"
+    ],
+    [
+      "Chart",
+      "Report"
+    ]
+  ],
+  "independentCases": [
+    {
+      "input": -40,
+      "expected": "-40"
+    },
+    {
+      "input": 0,
+      "expected": "32"
+    },
+    {
+      "input": 20,
+      "expected": "68"
+    },
+    {
+      "input": 100,
+      "expected": "212"
+    }
+  ],
+  "display": [
+    {
+      "input": 0,
+      "expected": "0 %"
+    },
+    {
+      "input": 42,
+      "expected": "42 %"
+    },
+    {
+      "input": 100,
+      "expected": "100 %"
+    }
+  ],
+  "observations": [
+    "Open the menu.",
+    "Find the 20 degree sample.",
+    "Open its details and enter 20.",
+    "Expect 68 degrees Fahrenheit.",
+    "Enter an invalid reading and check the error.",
+    "Open the chart.",
+    "Open the report and restart to inspect saved history."
+  ]
+}

@@ -1,0 +1,81 @@
+import React, {useState} from 'react';
+import {Button, Image, Pressable, SafeAreaView, ScrollView, Switch, Text, TextInput, View} from 'react-native';
+import data from './application.json';
+import {compute} from './operations';
+
+function number(raw) {
+  const s = (raw || '').trim().replace(',', '.');
+  return s ? Number(s) : NaN;
+}
+
+function Calculation({title, run}) {
+  const [value, set] = useState('');
+  return <View>
+    <Text>{title}</Text>
+    <TextInput accessibilityLabel={title} onChangeText={set} value={value} />
+    <Text>{value ? String(run(number(value))) : 'Waiting for input'}</Text>
+  </View>;
+}
+
+function Preview({page, open}) {
+  const [values, edit] = useState({});
+  const [outputs, show] = useState({});
+  const rule = id => data.rules.find(r => r.id === id).operation;
+  function control(w, i) {
+    if (w.folded || w.type === 'container') return null;
+    const title = w.display || w.text || w.name;
+    const image = w.image && data.images[w.image];
+    const icon = image ? <Image style={{width:64, height:64}} source={{uri:'data:image/png;base64,'+image}}/> : null;
+    const update = value => edit(prev => ({...prev, [i]:value}));
+    if (w.type === 'button') {
+      const action = page.actions?.find(a => a.button === i);
+      function press() {
+        if (w.navigate) open(w.navigate);
+        else if (action) {
+          const result = compute(rule(action.operation), number(values[action.input]));
+          show(prev => ({...prev, [action.output ?? i]:String(result)}));
+        }
+      }
+      const disabled = !w.navigate && !action;
+      return <View>
+        <Pressable accessibilityRole="button" disabled={disabled} onPress={press}
+          style={{padding:12, borderRadius:12, backgroundColor:'#e1f1ee', opacity:disabled ? 0.6 : 1}}>
+          {icon}<Text>{title}</Text>
+        </Pressable>
+        {outputs[i] !== undefined && <Text>{outputs[i]}</Text>}
+      </View>;
+    }
+    if (w.type === 'input') return <TextInput accessibilityLabel={title}
+      placeholder={title} onChangeText={update} value={values[i] ?? ''}/>;
+    if (w.type === 'toggle') return <Switch accessibilityLabel={title}
+      value={values[i] ?? false} onValueChange={update}/>;
+    if (w.type === 'image' && icon) return icon;
+    const sample = w.rule && w.sample !== undefined ? String(compute(rule(w.rule), w.sample)) : title;
+    return <Text style={{color:w.color, fontSize:w.size}}>{outputs[i] ?? sample}</Text>;
+  }
+  return <ScrollView contentContainerStyle={{padding:24, gap:12}}>
+    <Text style={{fontWeight:'bold', fontSize:24}}>{page.title}</Text>
+    <Text>Independent preview · unresolved controls disabled</Text>
+    {page.controls.map((w, i) => !w.folded && <View key={i} style={{paddingLeft:w.depth*8}}>
+      {control(w, i)}
+    </View>)}
+    {page.routes.filter(r => !page.controls.some(w => w.navigate === r.to && w.display === r.label))
+      .map((r,i) => <Button key={'link'+i} title={r.label} onPress={() => open(r.to)}/>)}
+    {data.rules.map(r => <Calculation key={r.id} title={r.title} run={x => compute(r.operation, x)}/>)}
+    {data.simulation && <Calculation title="Simulation · °C" run={x =>
+      x >= -273.15 && x <= 10000 ? (x*1.8+32).toFixed(1)+' °F' : 'Invalid temperature'}/>}
+    <Text>Screens</Text>
+    {data.screens.map(s => <Button key={s.id} title={s.title} onPress={() => open(s.id)}/>)}
+  </ScrollView>;
+}
+
+export default function App() {
+  const [stack, set] = useState([data.screens[0].id]);
+  const page = data.screens.find(s => s.id === stack[stack.length-1]);
+  return <SafeAreaView style={{flex:1}}>
+    {stack.length > 1 && <Button title="Back" onPress={() => set(stack.slice(0,-1))}/>}
+    <Preview key={page.id} page={page} open={id => {
+      if (page.id !== id) set([...stack.slice(-99), id]);
+    }}/>
+  </SafeAreaView>;
+}

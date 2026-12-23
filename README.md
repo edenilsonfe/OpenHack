@@ -220,17 +220,25 @@ inconclusive. Pending results are excluded from confirmed SARIF results.
 
 ## Mobile
 
-In **Mobile**, drop an APK, AAB, APKS or XAPK, or choose the base APK and its splits together
-(up to 256 MiB total). Follow the inventory progress, select native libraries for Ghidra and
-compare saved builds. Only review apps you own or have permission to inspect. The dashboard
-never installs or launches them. Binary analysis uses [local Docker images](mobile/README.md#3-optional-isolated-processing).
-Open **Reconstruct from Ghidra** to inspect saved return models. Use **Discover functions** on an attached
-library to include internal candidates. Preview selected expressions with sample inputs, download an editable
-Android Studio project or build a separately signed offline test APK. The result models simple native returns.
-Original screens, managed code, signing keys and object data are outside its scope.
+Use **Mobile** to inspect an authorized Android package, compare inventories and reconstruct an
+independent application. Drop an APK, AAB, APKS or XAPK, or choose the base APK and its splits
+together (256 MiB total). The readers inspect the package locally without running it.
 
-Inventory JSON and project export work offline without Docker or an account. See the [Mobile guide](mobile/README.md)
-for artifact formats, limits and the adapters included in `dist/mobile`.
+- In **Application**, analyze available DEX, .NET, Flutter, JavaScript, embedded web, resource
+  and native evidence. Inspect source, screens, controls, dependencies and gaps. Source previews
+  and thumbnails require local opt-in. Release the original files when finished.
+- In **Reconstruction**, select screens and rules, review connections and try the flow.
+  Export an editable project or build a separately signed Android test APK. The APK renders the
+  selected screens from validated data. Unknown actions remain disabled. Optional measurements
+  and hardware states use simulated data.
+- In **Validation**, check independent values and transitions. An optional local helper tests
+  only the generated app in a disposable Android emulator. Reports separate these checks from
+  evidence of the original behavior.
+- In **Function Lab**, inspect Ghidra return models and generate a separate calculation app.
+
+The [Mobile guide](mobile/README.md) describes the local Docker images, privacy controls,
+reader limits and [manual benchmark](fixtures/mobile/README.md). JSON inventories and saved
+project export work offline without Docker. No account or model is required.
 
 ```sh
 openhack mobile import inventory.json

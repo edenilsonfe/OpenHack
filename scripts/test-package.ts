@@ -34,6 +34,11 @@ try {
   assert(entries.includes("package/dist/web/index.html") && entries.includes("package/dist/cli.js"), "Missing build output.");
   assert(entries.includes("package/dist/pentest-engine/src/ph4/pentest.py") && !entries.some(entry => entry.startsWith("package/dist/pentest-engine/tests/")), "Missing or unexpected pentest engine files.");
   assert(entries.includes("package/dist/mobile/worker.py") && entries.includes("package/dist/mobile/MobileInventory.java"), "Missing mobile adapters.");
+  for (const asset of ["recover.py","recovery/dart.py","recovery/react_native.py","managed/Views.cs","managed/Expressions.cs","recovery/ReadDex.java","app/MainActivity.kt","app/MeasurementSource.java",
+    "prepare-mobile-runtime.js","collect-mobile-runtime.js","App.Dockerfile","Recovery.Dockerfile"]) {
+    assert(entries.includes("package/dist/mobile/"+asset), "Missing mobile recovery asset "+asset);
+  }
+  assert(!entries.some(path=>path.startsWith("package/dist/mobile/") && /\.(?:apk|apks|xapk|aab|class|bin|so|dll|gz64|pdb|jar)$/i.test(path)), "Private or compiled mobile data in the package.");
   await run([tar, "-xzf", archive, "-C", root], root, archiveEnv);
   assert((await cli("version")).trim() === version, "Wrong package version.");
   assert((await cli("help", "scan")).includes("--claude-code"), "Missing command help.");

@@ -29,9 +29,20 @@ await cp(engine, "dist/pentest-engine", {
 // Only the fixed offline adapters and build instructions. Never package user-supplied tools or APKs.
 await rm("dist/mobile", { recursive: true, force: true });
 await mkdir("dist/mobile", { recursive: true });
-for (const name of ["worker.py", "MobileInventory.java", "MobileFunctionScope.java", "rebuild/MainActivity.java", "rebuild/AndroidManifest.xml", "rebuild/build.py", "Dockerfile", ".dockerignore", "README.md"]) {
+for (const name of [
+  "worker.py", "MobileInventory.java", "MobileFunctionScope.java", "rebuild/MainActivity.java", "rebuild/AndroidManifest.xml",
+  "rebuild/build.py", "Dockerfile", ".dockerignore", "README.md", "Recovery.Dockerfile", "App.Dockerfile", "recover.py",
+  "managed/Reader.csproj", "managed/Program.cs", "managed/Views.cs", "managed/Expressions.cs", "recovery/ReadDex.java", "recovery/Thumb.java",
+  "recovery/__init__.py", "recovery/common.py", "recovery/dart.py", "recovery/dex.py", "recovery/flutter.py",
+  "recovery/javascript.py", "recovery/react_native.py", "recovery/managed.py", "recovery/resources.py", "app/AndroidManifest.xml",
+  "app/RecoveredApp.java", "app/MeasurementSource.java", "app/MainActivity.java", "app/MainActivity.kt", "app/build.py",
+  "validation/device.py", "validation/live.py",
+]) {
   await cp("mobile/" + name, "dist/mobile/" + name);
 }
+const helpers=await Bun.build({entrypoints:["scripts/prepare-mobile-runtime.ts","scripts/collect-mobile-runtime.ts"],
+  outdir:"dist/mobile",target:"bun",minify:false});
+if (!helpers.success) { for(const log of helpers.logs) console.error(log); process.exit(1); }
 
 if (args.includes("--standalone") || all || targetArg) {
   const webDir = resolve("dist/web");

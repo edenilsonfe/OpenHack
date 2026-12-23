@@ -16,3 +16,12 @@ src/harnesses/pentest/engine/runs
 **/__pycache__
 **/*.pyc
 *.log
+fixtures/mobile
+mobile/managed/bin
+mobile/managed/obj
+**/*.xapk
+**/*.apk
+**/*.apks
+**/*.aab
+**/*.jks
+**/*.keystore

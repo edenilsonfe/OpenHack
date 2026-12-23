@@ -7,7 +7,10 @@ import {
 } from "../shared/android-artifacts";
 import { androidProject } from "./android-project";
 import { atomicJson, isMissing, privateDirectory, processLock, readRegular } from "./files";
-import { isolatedCompiler, isolatedWorker, type MobileCompiler, type MobileWorker } from "./android-worker";
+import { isolatedCompiler, isolatedWorker, isolatedProbe, isolatedAppCompiler, type MobileCompiler, type MobileWorker } from "./android-worker";
+import { MobileAnalysis } from "./mobile/orchestrator";
+import { ArtifactStore } from "./mobile/artifact-store";
+import type { Probe } from "./mobile/adapter-registry";
 
 const splitHeader = Buffer.from("OHAPKS01");
 function isArchive(input: Buffer) {
@@ -40,9 +43,12 @@ function checkSize(value: unknown) {
 
 export class AndroidArtifacts {
   private readonly dir: string;
+  readonly analysis: MobileAnalysis;
   constructor(home: string, private readonly worker: MobileWorker = isolatedWorker,
-    private readonly compile: MobileCompiler = isolatedCompiler) {
+    private readonly compile: MobileCompiler = isolatedCompiler, probe: Probe = isolatedProbe,
+    readonly compileApplication: MobileCompiler = isolatedAppCompiler) {
     this.dir = join(home, "mobile");
+    this.analysis = new MobileAnalysis(new ArtifactStore(this.dir),probe);
   }
 
   private path(id: string) {
@@ -172,6 +178,10 @@ export class AndroidArtifacts {
   }
 
   async remove(id: string) {
-    return this.locked(id, async () => { await unlink(this.path(id)); });
+    return this.locked(id, async () => {
+      this.analysis.clear(id);
+      await this.analysis.store.remove(id);
+      await unlink(this.path(id));
+    });
   }
 }

@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { packageBytes, type AndroidArtifacts } from "../core/android-artifacts";
 import { StaleSelection } from "../core/android-project";
+import { DeviceLab } from "./mobile/device";
+import type { AnalysisOptions } from "../core/mobile/orchestrator";
 import { selectionSchema } from "../shared/ghidra-reconstruction";
 import { APK_LIMIT, INVENTORY_LIMIT, MAX_APK_PARTS, UPLOAD_CHUNK, packageSize } from "../shared/android-artifacts";
 
@@ -26,7 +28,8 @@ export class MobileUploads {
   private running = false;
   constructor(private readonly idleMs = 10 * 60_000) {}
 
-  get busy() { return this.running; }
+  readonly lab=new DeviceLab();
+  get busy() { return this.running || this.lab.active; }
 
   private renew(id: string, upload: Upload) {
     clearTimeout(upload.timer);
@@ -96,9 +99,42 @@ export class MobileUploads {
     } finally { this.release(id); }
   }
 
+  async application(mobile: AndroidArtifacts, buildId: string, options: AnalysisOptions & { upload?: string; symbols?: string }) {
+    const build = await mobile.get(buildId);
+    if (this.busy || mobile.analysis.active(buildId)) throw new UploadError(409,"Wait for the current Mobile task to finish.");
+    const pack = options.upload ? this.lookup(options.upload) : undefined;
+    const symbols = options.symbols ? this.lookup(options.symbols) : undefined;
+    if (pack && pack.build !== buildId) throw new UploadError(409,"Choose the original package of this build.");
+    if (symbols && (!pack || symbols.build || symbols.received !== symbols.total || symbols.sizes.length !== 1 ||
+        symbols.total > 16 * 1024 * 1024 || symbols.bytes.readUInt32BE(0) !== 0x7f454c46)) {
+      throw new UploadError(400,"Attach matching ELF debug symbols up to 16 MiB.");
+    }
+    const ctrl = new AbortController();
+    for (const upload of [pack,symbols]) if (upload) { clearTimeout(upload.timer); upload.job=ctrl; }
+    this.running = true;
+    const release = () => {
+      this.running = false;
+      if (pack) {
+        pack.job=undefined;
+        if (ctrl.signal.aborted) this.release(options.upload!);
+        else this.renew(options.upload!,pack);
+      }
+      if (symbols) { symbols.job=undefined; this.release(options.symbols!); }
+    };
+    try {
+      return mobile.analysis.start({build,bytes:pack?.bytes,symbols:symbols?.bytes},options,release,ctrl);
+    } catch { release(); throw new UploadError(400,"Check the package and reader selection."); }
+  }
+
+  async exclusive<T>(fn: () => Promise<T>) {
+    if (this.busy) throw new UploadError(409,"Wait for the current Mobile task to finish.");
+    this.running = true;
+    try { return await fn(); } finally { this.running = false; }
+  }
+
   async reconstruct(mobile: AndroidArtifacts, id: string, raw: unknown, format: "project" | "apk", signal: AbortSignal) {
     const selection = selectionSchema.parse(raw);
-    if (this.running) throw new UploadError(409, "Wait for the current Mobile task to finish.");
+    if (this.busy) throw new UploadError(409, "Wait for the current Mobile task to finish.");
     this.running = true;
     try {
       return await mobile.reconstruct(id, selection, format, signal);
@@ -120,14 +156,13 @@ export class MobileUploads {
 
   async analyze(mobile: AndroidArtifacts, id: string, requestSignal: AbortSignal, library?: string, discover = false) {
     const upload = this.lookup(id);
-    if (this.running) throw new UploadError(409, "Another Mobile analysis is running. Try again when it finishes.");
+    if (this.busy) throw new UploadError(409, "Another Mobile analysis is running. Try again when it finishes.");
     if (upload.received !== upload.total) throw new UploadError(409, "The upload is incomplete.");
     if (Boolean(upload.build) !== Boolean(library)) throw new UploadError(409, "Import the package once before choosing a library.");
     const job = new AbortController();
     const signal = AbortSignal.any([requestSignal, job.signal]);
     clearTimeout(upload.timer);
     upload.job = job;
-    let discard = false;
     this.running = true;
     try {
       signal.throwIfAborted();
@@ -143,7 +178,7 @@ export class MobileUploads {
       upload.bytes = data;
       const build = await mobile.importApk(data, signal);
       upload.build = build.id;
-      discard = !build.inventory.libraries.length;
+      // DEX and resource-only packages can also be inspected until released.
       return build;
     } catch (error) {
       if (signal.aborted) throw new UploadError(409, "Mobile analysis cancelled.");
@@ -159,7 +194,7 @@ export class MobileUploads {
     } finally {
       upload.job = undefined;
       this.running = false;
-      if (discard || !upload.build || signal.aborted) this.release(id);
+      if (!upload.build || signal.aborted) this.release(id);
       else this.renew(id, upload);
     }
   }

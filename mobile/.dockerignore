@@ -1,5 +1,14 @@
 *
 !worker.py
+!recover.py
+!recovery/
+!recovery/*.py
+!recovery/*.java
+!app/
+!app/*.py
+!app/*.xml
+!app/*.java
+!app/*.kt
 !MobileInventory.java
 !MobileFunctionScope.java
 !rebuild/

@@ -11,6 +11,9 @@ import { engagementInputSchema, engagementPatchSchema, pentestTriagePatchSchema,
 import { settingsPatchSchema, startScanSchema, triagePatchSchema } from "../shared/contracts";
 import { chatAskSchema } from "../shared/chat";
 import { MobileUploads, UploadError } from "./mobile-uploads";
+import { analysisRoute } from "./mobile/analysis";
+import { reconstructionRoute } from "./mobile/reconstruction";
+import { LabError } from "./mobile/device";
 import { dashboardFile } from "./static";
 import { standalone } from "./embedded";
 import { localRequestError, mutationRequestError, securityHeaders } from "./security";
@@ -247,6 +250,8 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           const mobile = workspace.mobile;
           if (!mobile) throw new HttpError(404, "Mobile is unavailable.");
           try {
+            if (path === "/api/mobile/lab" && method === "POST")
+              return await uploads.lab.exchange(request,await body(request),headers);
             if (path === "/api/mobile/uploads" && method === "POST") return json(uploads.create(await body(request)), 201);
             const upload = path.match(/^\/api\/mobile\/uploads\/([0-9a-f-]{36})(?:\/(inventory|metadata|native|chunks\/(\d{1,9})))?$/);
             if (upload) {
@@ -290,6 +295,10 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
               return new Response(new Uint8Array(result), { headers });
             }
             if (path === "/api/mobile" && method === "GET") return json(await mobile.list());
+            const route = { path, url, method, mobile, uploads, json, headers, signal:request.signal,
+              timeout:()=>server.timeout(request,0), read:()=>body(request) };
+            const application = await analysisRoute(route) ?? await reconstructionRoute(route);
+            if (application) return application;
             if (path === "/api/mobile" && method === "POST") return json({ build: await mobile.importInventory(await body(request)) }, 201);
             const match = path.match(/^\/api\/mobile\/([a-f0-9]{64})(?:\/(symbols|diff))?$/);
             if (!match) throw new HttpError(404, "Unknown mobile build.");
@@ -302,12 +311,13 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
             }
             if (!action && method === "DELETE") {
               emptyBodySchema.parse(await body(request));
-              await mobile.remove(id);
+              await uploads.exclusive(async()=>{ await mobile.remove(id); uploads.lab.forget(id); });
               return json({ removed: id });
             }
             throw new HttpError(405, "Method not allowed.");
           } catch (error) {
-            if (error instanceof UploadError) throw new HttpError(error.status, error.message);
+            if (error instanceof UploadError || error instanceof LabError) throw new HttpError(error.status, error.message);
+            if (error instanceof Error && error.message==="Artifact storage is full.") throw new HttpError(507,"Mobile storage is full. Remove an unused analysis.");
             if (error instanceof HttpError || error instanceof z.ZodError) throw error;
             if (error instanceof Error && !("code" in error) && /^(Invalid Android|Invalid Ghidra|Review the signing|Cannot compare|APK, library|Conflicting metadata|Inventory exceeds)/.test(error.message)) {
               throw new HttpError(400, error.message);
