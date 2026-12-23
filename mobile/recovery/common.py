@@ -87,7 +87,7 @@ def source(language, value, origin="observed", partial=True):
 
 class Result:
     def __init__(self, build_id, reader, keep):
-        revision = {"flutter": 2, "managed": 2, "resources": 2}.get(reader, 1)
+        revision = {"flutter": 2, "managed": 2, "resources": 2, "dex": 2}.get(reader, 1)
         self.data = dict(version=1, revision=revision, buildId=build_id, adapter=reader, items=[], signals=[], edges=[], gaps=[])
         self.prefix = reader + ":"
         self.ids = set()

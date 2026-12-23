@@ -4,7 +4,7 @@ import { errorMessage, request } from "../../api";
 import { Button } from "../../components/controls/Button";
 import { ArrowUp, File } from "../../components/nucleo-icons";
 import { ErrorBanner } from "../../components/ui";
-import { CheckOption, saveFile, useStudio } from "./studio";
+import { CheckOption, quantity, saveFile, useStudio } from "./studio";
 
 export function SelectionFilePanel() {
   const {path,busy,choice,plan,ir,loadSelection,pendingChecks}=useStudio();
@@ -60,9 +60,9 @@ export function SelectionFilePanel() {
     <span className="muted">Reuse a plan on the same build. The file contains screen and rule IDs, connection labels and expected values. It omits code, images and test results.</span>
     {working && <span role="status">Checking the saved evidence…</span>}
     {candidate && <div className="studio-stack">
-      <strong>{names[candidate.selection.target]} · {candidate.selection.screens.length} views · {candidate.selection.operations.length} rules · {candidate.images} images</strong>
+      <strong>{names[candidate.selection.target]} · {quantity(candidate.selection.screens.length,"view")} · {quantity(candidate.selection.operations.length,"rule")} · {quantity(candidate.images,"image")}</strong>
       <span>{candidate.selection.screens.map(id=>titleOf(candidate.labels[id]??id)).join(" → ")}</span>
-      <span>{candidate.selection.routes.length} edited routes · {candidate.checks.cases.length} input cases · {candidate.checks.routeChecks.length} route checks</span>
+      <span>{quantity(candidate.selection.routes.length,"edited route")} · {quantity(candidate.checks.cases.length,"input case")} · {quantity(candidate.checks.routeChecks.length,"route check")}</span>
       {candidate.selection.assets && <CheckOption label="I may reuse the selected images in this project" checked={accepted} disabled={disabled} change={confirm}/>}
       <span className="muted">Loading replaces unsaved choices. Generate a plan to save the selection and run its checks locally.</span>
       <div className="studio-actions">
@@ -71,7 +71,7 @@ export function SelectionFilePanel() {
           onClick={()=>loadSelection(candidate)}>Load for review</Button>
       </div>
     </div>}
-    {pendingChecks && <span role="status">Ready to check {pendingChecks.cases.length} values and {pendingChecks.routeChecks.length} routes. Editing the selection clears pending checks.</span>}
+    {pendingChecks && <span role="status">Ready to check {quantity(pendingChecks.cases.length,"value")} and {quantity(pendingChecks.routeChecks.length,"route")}. Editing the selection clears pending checks.</span>}
     <ErrorBanner message={error}/>
   </div>;
 }

@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__SCRIPT_HASH__'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Recovered application</title>
+<style>
+*{box-sizing:border-box}
+body{font:16px/1.5 system-ui;color:#162e2c;background:#eef4f3;margin:0}
+main{max-width:570px;margin:auto;padding:20px;min-height:100vh;background:white;overflow-wrap:anywhere}
+main>header{display:flex;align-items:center;gap:8px}
+select{flex:1;min-width:0}
+h1{font-size:1.55rem;line-height:1.2;margin:1rem 0 .4rem}
+h1:focus{outline:none}
+small{display:block;color:#506562;margin-bottom:1rem}
+button,input,select{font:inherit;padding:.55em .8em;border-radius:10px;max-width:100%;border:1px solid #bacfc8}
+button{color:#07584d;background:#e6f4f0;font-weight:550}
+button:enabled,summary{cursor:pointer}
+button:disabled{color:#52655f;background:#f2f5f4;border-color:#d8e1df}
+button:enabled:hover{background:#cae6de}
+input:not([type=checkbox]),main>button{width:100%}
+main>button,main>div{margin-block:6px}
+p{margin:.25rem 0}
+label{display:block;margin:10px 0}
+img{max-width:112px;max-height:100px;object-fit:contain}
+button img{height:36px;display:block;margin:0 auto 4px}
+div{min-width:0}
+div>button{width:100%;height:100%}
+div:has(>output)>button{height:auto}
+.group{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.columns>:last-child:nth-child(odd){grid-column:1/-1}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.row>*{flex:1 0 100px}
+details{margin-top:16px;border-top:1px solid #d0dfdb;padding-top:10px}
+output{display:block;margin:5px 0;color:#07584d}
+@media(max-width:320px){.columns{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main></main>
+<script type="application/json" id="application-model">"__MODEL__"</script>
+<script>
+"use strict";
+__COMPUTE__
+const encoded=JSON.parse(document.getElementById("application-model").textContent);
+const app=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded),x=>x.charCodeAt(0))));
+const root=document.querySelector("main");
+const pages=new Map(app.screens.map(screen=>[screen.id,screen]));
+const stack=[];
+function add(tag,label,container=root) {
+  const el=document.createElement(tag);
+  if(label) el.textContent=label;
+  container.append(el);
+  return el;
+}
+function picture(parent,w,alt) {
+  if(!w.image || !app.images[w.image]) return false;
+  const icon=add("img","",parent);
+  icon.alt=alt;
+  icon.src="data:image/png;base64,"+app.images[w.image];
+  return true;
+}
+function readNumber(raw) {
+  const s=raw.trim().replace(",",".");
+  return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)?Number(s):NaN;
+}
+function calculator(name,run) {
+  const section=add("details");
+  add("summary",name,section);
+  const label=add("label",name,section);
+  const input=add("input","",label);
+  input.inputMode="decimal";
+  const result=add("output","Waiting for input",section);
+  input.oninput=()=>{result.textContent=String(run(readNumber(input.value)))};
+}
+function show(screen) {
+  function open(id) {
+    if(id===screen.id || !pages.has(id)) return;
+    if(stack.length>=96) stack.shift();
+    stack.push(screen);
+    show(pages.get(id));
+  }
+  root.replaceChildren();
+  const header=add("header");
+  if(stack.length) add("button","Back",header).onclick=()=>show(stack.pop());
+  const menu=add("select","",header);
+  menu.setAttribute("aria-label","Screens");
+  for(const page of app.screens) {
+    const option=add("option",page.title,menu);
+    option.value=page.id;
+    option.selected=page===screen;
+  }
+  menu.onchange=()=>open(menu.value);
+  const heading=add("h1",screen.title);
+  heading.tabIndex=-1;
+  add("small","Independent preview · unresolved controls disabled");
+  const nodes=[],fields=[],outputs=[];
+  for(const [i,w] of screen.controls.entries()) {
+    if(w.folded) continue;
+    const row=nodes[i]=add("div","",nodes[w.parent]||root);
+    const title=w.display||w.text||w.name;
+    if(w.type==="container") {
+      row.className=w.columns===2?"columns":w.direction==="row"?"row":"group";
+    } else if(w.type==="input") {
+      const field=fields[i]=add("input","",row);
+      field.placeholder=title;
+      field.setAttribute("aria-label",title);
+    } else if(w.type==="toggle") {
+      const label=add("label","",row);
+      add("input","",label).type="checkbox";
+      add("span",title,label);
+    } else if(w.type==="button") {
+      const btn=add("button","",row);
+      picture(btn,w,"");
+      add("span",title,btn);
+      const act=screen.actions?.find(a=>a.button===i);
+      if(w.navigate) btn.onclick=()=>open(w.navigate);
+      else if(act) {
+        if(act.output===undefined) outputs[i]=add("output","Waiting for input",row);
+        btn.onclick=()=>{
+          const x=readNumber(fields[act.input].value);
+          const rule=app.rules.find(r=>r.id===act.operation);
+          outputs[act.output??i].textContent=String(compute(rule.operation,x));
+        };
+      } else btn.disabled=true;
+    } else if(w.type!=="image" || !picture(row,w,title)) {
+      const op=app.rules.find(r=>r.id===w.rule);
+      const val=op&&w.sample!==undefined?String(compute(op.operation,w.sample)):title;
+      const text=outputs[i]=add("p",val,row);
+      if(w.color) text.style.color=w.color;
+      if(w.size) text.style.fontSize=w.size+"px";
+      if(screen.actions?.some(a=>a.output===i)) text.setAttribute("aria-live","polite");
+    }
+  }
+  for(const route of screen.routes) {
+    if(!screen.controls.some(w=>w.navigate===route.to&&w.display===route.label))
+      add("button",route.label).onclick=()=>open(route.to);
+  }
+  for(const rule of app.rules) calculator(rule.title,x=>compute(rule.operation,x));
+  if(app.simulation) calculator("Simulated reading · °C",x=>
+    x>=-273.15&&x<=10000?(x*1.8+32).toFixed(1)+" °F":"Invalid temperature");
+  heading.focus({preventScroll:true});
+  window.scrollTo(0,0);
+}
+show(app.screens[0]);
+</script>
+</body>
+</html>

@@ -6,6 +6,7 @@ import { AndroidArtifacts } from "../src/core/android-artifacts";
 import { recoveryArgs } from "../src/core/android-worker";
 import { LocalWorkspace } from "../src/core/workspace";
 import { AdapterRegistry, emptyFragment, type MobileAnalysisAdapter } from "../src/core/mobile/adapter-registry";
+import { ArtifactStore, PreviewPrivacyError } from "../src/core/mobile/artifact-store";
 import { assertGraph, sha } from "../src/core/mobile/application-graph";
 import { MobileAnalysis } from "../src/core/mobile/orchestrator";
 import { startDashboard } from "../src/server";
@@ -20,7 +21,7 @@ const apk={schema:1,format:"apk",sha256:id,bytes:data.length, packageName:"app.r
   files:{count:2,dexBytes:88,nativeBytes:0,resourceBytes:0,otherBytes:67}};
 const proof={module:"dex:0",site:"classes.dex",origin:"observed"} as const;
 function fixture(): Fragment {
-  return {version:1,buildId:id,adapter:"dex",revision:1,gaps:[],
+  return {version:1,buildId:id,adapter:"dex",revision:2,gaps:[],
     signals:[{technology:"Kotlin",indicator:"Metadata",strength:"implementation",proof}],
     items:[{id:"dex:0",name:"classes.dex",kind:"module",sha256:sha("dex"),proof},
       {id:"dex:1",name:"Home",kind:"screen",proof,view:{widgets:[{type:"text",name:"label",site:"2",origin:"inferred"}],layout:"partial",bindingCount:0},
@@ -90,6 +91,38 @@ test("indexes mixed apps incrementally, avoids retaining optional source, detect
   expect((await readdir(dir)).filter(f=>f.endsWith(".gz64"))).toHaveLength(2);
   await mobile.remove(id);
   expect(await engine.store.manifest(id)).toBeUndefined();
+});
+test("a reader revision keeps an older offline analysis and refreshes only the affected reader on attachment",async()=>{
+  const {engine,build,calls}=await setup();
+  await engine.wait(engine.start({build},{readers:["inventory"],source:false}).id);
+  const saved=await engine.store.save({...fixture(),revision:1},sha("previous DEX reader"),false);
+  await engine.wait(engine.start({build},{readers:["inventory","dex"],source:false}).id);
+  expect((await engine.current(id)).revision).toBe(saved.revision);
+  expect(calls()).toBe(0);
+  const fresh=await engine.wait(engine.start({build,bytes:data},{readers:["inventory","dex"],source:false}).id);
+  expect(fresh?.stages.find(s=>s.id==="inventory")?.message).toBe("Saved evidence");
+  expect((await engine.current(id)).parts.find(p=>p.adapter==="dex")?.revision).toBe(2);
+  expect(calls()).toBe(1);
+});
+test("unsafe preview storage surfaces an actionable warning, preserves the previous analysis and permits an index-only retry",async()=>{
+  const {home,build}=await setup();
+  class RestrictedStore extends ArtifactStore {
+    override async save(...args:Parameters<ArtifactStore["save"]>) {
+      if (args[2]) throw new PreviewPrivacyError();
+      return super.save(...args);
+    }
+  }
+  const engine=new MobileAnalysis(new RestrictedStore(join(home,"mobile")),async()=>fixture());
+  const run=(source:boolean)=>engine.wait(engine.start({build,bytes:data},{readers:["dex"],source,force:true}).id);
+  expect((await run(false))?.status).toBe("completed");
+  const first=await engine.current(id);
+  const denied=await run(true);
+  expect(denied?.status).toBe("failed");
+  expect(denied?.stages[0]?.message).toContain("Private storage required");
+  expect(JSON.stringify(denied)).not.toContain("private local example");
+  expect((await engine.current(id)).revision).toBe(first.revision);
+  expect((await run(false))?.status).toBe("completed");
+  expect((await engine.store.graph(await engine.current(id))).items.get("dex:1")?.source).toBeUndefined();
 });
 test("large optional previews stay out of the index, deduplicate, reject tampering and can be purged",async()=>{
   const {engine,home}=await setup();

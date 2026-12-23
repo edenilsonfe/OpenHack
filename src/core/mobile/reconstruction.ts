@@ -231,7 +231,7 @@ export function planApplication(ir: ApplicationIR, graph: ApplicationGraph, raw:
     resources:metric(stats.resources,tracked.size),operations:metric(stats.operations,rules.length),
   };
   // An APK built by a different renderer must never inherit device checks.
-  const generator=portable ? "preview-3" : templateHash(choice.target==="compose");
+  const generator=portable ? (choice.target==="web" ? "web-4" : "preview-3") : templateHash(choice.target==="compose");
   const fingerprint=sha(JSON.stringify([ir.revision,choice,model,generator]));
   const identity=portable?choice.target.replace("-",""):"p"+fingerprint.slice(0,20);
   return {revision:ir.revision,fingerprint,target:choice.target,applicationId:"local.openhack.recovered."+identity,

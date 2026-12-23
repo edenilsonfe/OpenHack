@@ -31,7 +31,7 @@ export function builderArgs(name: string) {
 }
 
 export function recoveryArgs(name: string, reader: Reader, source: boolean, symbols: number) {
-  return [...sandbox(name), "openhack-mobile-recovery:1", reader, source ? "source" : "index", String(symbols)];
+  return [...sandbox(name), "openhack-mobile-recovery:2", reader, source ? "source" : "index", String(symbols)];
 }
 export const isolatedProbe: Probe = async (reader,input,source,signal,symbols) => {
   const output = await run(symbols ? Buffer.concat([symbols,input]) : input,signal,"recover",undefined,false,

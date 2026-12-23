@@ -105,7 +105,7 @@ const native: MobileAnalysisAdapter = {
   },
 };
 function isolated(id: Reader): MobileAnalysisAdapter {
-  return { id, revision:["flutter","managed","resources"].includes(id) ? 2 : 1, needsPackage:true,
+  return { id, revision:["flutter","managed","resources","dex"].includes(id) ? 2 : 1, needsPackage:true,
     fingerprint: ctx=> id==="flutter" && ctx.symbols ? sha(ctx.symbols) : "",
     async analyze(ctx) {
       if (!ctx.bytes) throw new Error("Missing package.");

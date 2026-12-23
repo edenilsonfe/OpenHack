@@ -1,0 +1,72 @@
+// Read the data that the application opens. Do not load the UI, application
+// scripts or any dependencies to verify the selected routes and examples.
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {isDeepStrictEqual} from "node:util";
+
+function read(path) {
+  return readFileSync(new URL(path, import.meta.url), "utf8");
+}
+const reference = JSON.parse(read("./flows.json"));
+let data;
+switch (reference.target) {
+  case "compose":
+  case "java":
+    data = read("../app/src/main/assets/application.json");
+    break;
+  case "flutter":
+    data = read("../assets/application.json");
+    break;
+  case "maui":
+  case "react-native":
+    data = read("../application.json");
+    break;
+  case "web": {
+    const encoded = read("../index.html").match(/<script type="application\/json" id="application-model">"([a-zA-Z0-9+/=]+)"<\/script>/);
+    assert.ok(encoded, "Missing embedded model");
+    data = Buffer.from(encoded[1], "base64").toString("utf8");
+    break;
+  }
+  default: throw Error("Unsupported project target");
+}
+__COMPUTE__
+const app = JSON.parse(data);
+const {screens, rules, images} = app;
+const ids = new Set(screens.map(s=>s.id));
+assert.ok(app.schema===1 && screens.length>0 && ids.size===screens.length, "Invalid view list");
+assert.ok(isDeepStrictEqual(screens.map(s=>s.id), reference.screens.map(s=>s.id)), "The selected screens or their order have changed");
+assert.ok(isDeepStrictEqual(rules,reference.rules), "The selected rules have changed");
+for (const [i,screen] of screens.entries()) {
+  const expected = reference.screens[i];
+  const controls = screen.controls;
+  assert.ok(isDeepStrictEqual(screen.routes,expected.routes), "Routes changed on screen "+i);
+  assert.ok(isDeepStrictEqual(screen.actions??[],expected.actions), "Actions changed on screen "+i);
+  for (const route of screen.routes) assert.ok(ids.has(route.to), "Missing destination on screen "+i);
+  for (const [index,w] of controls.entries()) {
+    if (w.parent!==undefined) assert.ok(Number.isInteger(w.parent) && w.parent>=0 && w.parent<index, "Invalid hierarchy on screen "+i);
+    if (w.image) assert.ok(/^iVBORw0KGgo/.test(images[w.image]), "Missing approved thumbnail on screen "+i);
+    if (w.navigate) assert.ok(w.type==="button" && screen.routes.some(r=>r.to===w.navigate), "Dangling navigation on screen "+i);
+  }
+  for (const link of expected.buttons) {
+    const control = controls[link.index];
+    assert.ok(control?.type==="button" && control.navigate===link.to && !control.folded, "Button binding changed on screen "+i);
+  }
+  for (const a of screen.actions??[]) {
+    const button = controls[a.button];
+    assert.ok(button?.type==="button" && !button.folded && !button.navigate && controls[a.input]?.type==="input" &&
+      (a.output===undefined || controls[a.output]?.type==="text" && !controls[a.output].folded) &&
+      rules.some(r=>r.id===a.operation), "Invalid calculation controls on screen "+i);
+  }
+}
+for (const c of reference.checks)
+  assert.ok(screens.find(s=>s.id===c.from)?.routes.some(r=>r.to===c.to), "An expected route is absent");
+for (const [i,c] of reference.cases.entries()) {
+  const op=rules.find(r=>r.id===c.id)?.operation;
+  assert.ok(op, "A reference case is missing its rule");
+  const value=compute(op,c.input);
+  const match=op.kind==="affine"
+    ? c.expected.trim() && Number.isFinite(Number(c.expected)) && Math.abs(value-Number(c.expected))<=(c.tolerance??0)
+    : value===c.expected;
+  assert.ok(match, "Value mismatch in reference case "+i);
+}
+console.log("Screen records checked",screens.length,"Reference cases checked",reference.cases.length);

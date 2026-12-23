@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AndroidArtifacts } from "../src/core/android-artifacts";
 import { type MobileCompiler } from "../src/core/android-worker";
 import { LocalWorkspace } from "../src/core/workspace";
-import { compilerPayload, projectArchive, generators } from "../src/core/mobile/project-generator";
+import { compilerPayload, projectArchive, projectFiles, generators } from "../src/core/mobile/project-generator";
 import { planApplication, preview } from "../src/core/mobile/reconstruction";
 import { compareScenarios } from "../src/core/mobile/validation";
 import { exportSelection, inspectSelection } from "../src/core/mobile/selection-file";
@@ -313,6 +313,61 @@ test("every target exports a deterministic project with source-free evidence and
     if (target==="web")expect(generators.web.generate(plan.model,plan.applicationId)["index.html"]).not.toContain("</script><img");
   }
 });
+
+test("the web renderer keeps labels and approved button images in data outside its fixed script",async()=>{
+  const {ir,choice}=await setup();
+  const f=fragment();
+  const png="iVBORw0KGgoAAA==";
+  f.items.push({kind:"resource",id:"dex:logo",proof,category:"Image",name:"logo.png",png,sha256:sha("logo")});
+  f.items[1]!.view!.widgets.push({type:"image",name:"Logo",parent:0,site:"2",origin:"observed",resource:"logo.png"});
+  const g=new ApplicationGraph([f]);
+  const render=(assets:boolean)=>{
+    const plan=planApplication(ir,g,applyChoice(choice,{target:"web",assets}));
+    const html=projectFiles(ir,plan)["index.html"]!;
+    const model=html.match(/id="application-model">"([a-zA-Z0-9+/=]+)"/)![1]!;
+    const script=html.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+    expect(html).toContain("script-src 'sha256-"+Buffer.from(sha(script),"hex").toString("base64")+"'");
+    expect(html).not.toContain("</script><img");
+    expect(script).not.toMatch(/innerHTML|eval\(|OpenCommand|iVBORw0KGgoAAA==/);
+    expect(script).toContain("picture(btn,w,");
+    expect(JSON.parse(Buffer.from(model,"base64").toString())).toEqual(JSON.parse(JSON.stringify(plan.model)));
+    expect(Boolean(plan.model.screens[0]!.controls[0]!.image)).toBe(assets);
+    return script;
+  };
+  expect(render(true)).toBe(render(false));
+});
+
+test("export checks read actual project data and reject changed routes or button bindings on every target",async()=>{
+  const {home,ir,choice,graph}=await setup();
+  for (const target of targets) {
+    const selected=applyChoice(choice,{target,routes:[{from:"dex:menu",to:"dex:details",label:"Review",control:0}]});
+    const plan=planApplication(ir,graph,selected);
+    const checked=compareScenarios(plan,{selection:selected,fingerprint:plan.fingerprint,
+      cases:[{id:"dex:fn",input:20,expected:"68"}],routeChecks:[{from:"dex:menu",to:"dex:details"}]});
+    expect(()=>projectFiles(ir,plan,{...checked,buildId:sha("other")})).toThrow("same build");
+    const files=projectFiles(ir,plan,checked);
+    const root=join(home,"trusted-"+target);
+    const modelPath=Object.keys(files).find(x=>x.endsWith("application.json") || x==="index.html")!;
+    const save=async(file:string,text:string)=>{
+      const path=join(root,file);
+      await mkdir(dirname(path),{recursive:true});
+      await writeFile(path,text);
+    };
+    // Only run our own checker and the synthetic model, no project scripts.
+    for (const path of [modelPath,"tests/flows.json","tests/check.mjs"]) await save(path,files[path]!);
+    const check=()=>Bun.spawn([process.execPath,"tests/check.mjs"],{
+      cwd:root,stdout:"ignore",stderr:"ignore",stdin:"ignore",
+    }).exited;
+    expect(await check()).toBe(0);
+    const altered=structuredClone(plan.model);
+    delete altered.screens[0]!.controls[0]!.navigate;
+    await save(modelPath,generators[target].generate(altered,plan.applicationId)[modelPath]!);
+    expect(await check()).not.toBe(0);
+    altered.screens[0]!.routes=[];
+    await save(modelPath,generators[target].generate(altered,plan.applicationId)[modelPath]!);
+    expect(await check()).not.toBe(0);
+  }
+},15000);
 
 test("expected values stay separate from internal checks, simulations and untested behavior",async()=>{
   const {plan,choice}=await setup();

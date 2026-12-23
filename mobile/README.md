@@ -159,8 +159,10 @@ python3 -m pip install --target "$scratch/elflibs" pyelftools==0.32
 docker build --network=none --build-context runtime=/opt/dotnet-runtime-10 \
   --build-context managed="$scratch/managed" --build-context elflibs="$scratch/elflibs" \
   --build-context jadx=/opt/jadx/lib -f "$adapter/Recovery.Dockerfile" \
-  -t openhack-mobile-recovery:1 "$adapter"
+  -t openhack-mobile-recovery:2 "$adapter"
 ```
+
+Image 2 adds typed DEX evidence for missing Compose button captions. Previous analysis stays available. Attach the same package and choose the DEX reader to refresh it without replacing other readers.
 
 ### Prepare the application builder
 

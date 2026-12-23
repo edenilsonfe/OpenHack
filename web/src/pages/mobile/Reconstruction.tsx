@@ -11,7 +11,7 @@ import { ErrorBanner } from "../../components/ui";
 import { ScreenPreview, type PreviewData } from "./ScreenPreview";
 import { ControlActions, SimulationPanel, type DemoState } from "./ControlActions";
 import { SelectionFilePanel } from "./SelectionFilePanel";
-import { CheckOption, isAndroid, Pages, Remote, saveFile, useRemote, useStudio } from "./studio";
+import { CheckOption, isAndroid, Pages, quantity, Remote, saveFile, useRemote, useStudio } from "./studio";
 
 function useScreens() {
   const {choice,labels}=useStudio();
@@ -163,7 +163,7 @@ function Delivery({plan}:{plan:Plan}) {
     <div className="studio-review">
       <div className="studio-stack">
         <h2>{names[plan.target]}</h2>
-        <span>{plan.model.screens.length} {plan.model.screens.length===1?"view":"views"} · {plan.model.rules.length} {plan.model.rules.length===1?"rule":"rules"} · {plan.models.length} model descriptions · {Object.keys(plan.model.images).length} images</span>
+        <span>{quantity(plan.model.screens.length,"view")} · {quantity(plan.model.rules.length,"rule")} · {quantity(plan.models.length,"model description")} · {quantity(Object.keys(plan.model.images).length,"image")}</span>
         <code>{plan.applicationId}</code>
         <div className="studio-gaps">{plan.gaps.map(gap=><p key={gap}>{gap}</p>)}</div>
         <p className="muted">{validation?.cases.length ? validation.coverage.operations.verified+(validation.coverage.operations.verified===1?" rule":" rules")+" matched supplied cases.":"No value checks for this plan."}</p>

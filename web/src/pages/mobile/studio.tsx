@@ -10,6 +10,9 @@ import { ErrorBanner, Loading } from "../../components/ui";
 
 export const tabs = ["Overview", "Frameworks", "Source code", "Resources", "Screens", "Navigation", "Business logic", "Dependencies", "Reconstruction", "Validation", "Reports"] as const;
 export type Tab = typeof tabs[number];
+export function quantity(n:number, noun:string) {
+  return n+" "+noun+(n===1?"":"s");
+}
 export type SavedProject = {selection?:Selection; plan?:Plan; validation?:ValidationReport};
 export type Studio = {
   path:string;

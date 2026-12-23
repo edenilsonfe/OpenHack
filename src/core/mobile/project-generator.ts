@@ -4,6 +4,7 @@ import { zipProject } from "../android-project";
 import { template, templateHash } from "./android-template";
 import { flutter, maui, reactNative, scalarJS, web } from "./portable-templates";
 import { InvalidPlan } from "./reconstruction";
+import checkTemplate from "../../../mobile/portable/check.mjs.txt" with { type: "text" };
 
 export interface ProjectGenerator {
   instructions: string;
@@ -42,28 +43,18 @@ export function recoveryReport(ir:ApplicationIR, plan?:Plan, validation?:Validat
   };
 }
 
-const checkProject = `import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
-const {screens,rules,cases,checks}=JSON.parse(readFileSync(new URL("./flows.json",import.meta.url),"utf8"));
-${scalarJS}
-const ids=new Set(screens.map(s=>s.id));
-assert.ok(ids.size>0 && ids.size===screens.length);
-for (const s of screens) for (const r of s.routes) assert.ok(ids.has(r.to));
-for (const c of checks) assert.ok(screens.find(s=>s.id===c.from)?.routes.some(r=>r.to===c.to));
-for (const c of cases) {
-  const o=rules.find(r=>r.id===c.id).operation, x=c.input;
-  const value=compute(o,x);
-  if (o.kind==="affine") assert.ok(c.expected.trim() && Math.abs(value-Number(c.expected))<=(c.tolerance??0));
-  else assert.equal(value,c.expected);
-}
-console.log("Screen records checked",screens.length,"Reference cases checked",cases.length);
-`;
+const checkProject = checkTemplate.replaceAll("\r\n","\n").replace("__COMPUTE__", () => scalarJS);
 function assertSize(data:Buffer) {
   if (data.length>5*1024*1024) throw new InvalidPlan("The application data exceeds 5 MiB. Select fewer screens or images.");
   return data;
 }
 
-export function projectArchive(ir:ApplicationIR,plan:Plan,validation?:ValidationReport) {
+export function projectFiles(ir:ApplicationIR,plan:Plan,validation?:ValidationReport):Record<string,string> {
+  if (ir.buildId!==plan.buildId || ir.revision!==plan.revision ||
+      validation && (validation.buildId!==ir.buildId || validation.revision!==ir.revision ||
+        validation.fingerprint!==plan.fingerprint)) {
+    throw new InvalidPlan("The project and validation must use the same build and plan.");
+  }
   const gen=generators[plan.target];
   assertSize(Buffer.from(JSON.stringify(plan.model)));
   const files=gen.generate(plan.model,plan.applicationId);
@@ -73,18 +64,25 @@ export function projectArchive(ir:ApplicationIR,plan:Plan,validation?:Validation
     "# Reconstructed application · "+names[plan.target], "", gen.instructions,"",
     "This is an independent, partial project. The entry view is the first selected screen. The screen picker, manual routes and optional simulation are local additions. Unresolved actions stay disabled. No original source, application keys, remote services or hardware access are required.",
     "", "## Review and validation", "",
-    "Run node tests/check.mjs to check the selected graph and the independently supplied examples, if any. Tests do not establish original runtime equivalence. See recovery-report.json and unresolved.json for limitations. The evidence folder contains data only.",
+    "Run node tests/check.mjs to compare the application data with tests/flows.json. It checks the screen order, navigation, control bindings and independently supplied examples, if any. These checks do not start the app or establish original runtime equivalence. See recovery-report.json and unresolved.json for limitations. The evidence folder contains data only.",
     "", "## Data handling", "",
     "Names, event labels, screen content and selected resources may be private. Keep this archive local. Reuse resources only with permission. Preserve the license and attribution for any material you redistribute.", "",
   ].join("\n");
-  return zipProject({...files,
+  return {...files,
     "README.md":readme,"tests/check.mjs":checkProject, "recovery-report.json":pretty(report),
     "dependencies.json":pretty(plan.dependencies),"unresolved.json":pretty(plan.gaps),
     ...(plan.models.length?{"models/catalog.json":pretty(plan.models)}:{}),
     "evidence/selection.json":pretty(plan.evidence),
-    "tests/flows.json":pretty({screens:plan.model.screens.map(s=>({id:s.id,routes:s.routes})),
+    "tests/flows.json":pretty({target:plan.target,screens:plan.model.screens.map(s=>({
+      id:s.id,routes:s.routes,actions:s.actions??[],
+      buttons:s.controls.flatMap((w,index)=>w.navigate?[{index,to:w.navigate}]:[]),
+    })),
       rules:plan.model.rules,cases:validation?.cases??[], checks:validation?.routes??[]}),
-  });
+  };
+}
+
+export function projectArchive(ir:ApplicationIR,plan:Plan,validation?:ValidationReport) {
+  return zipProject(projectFiles(ir,plan,validation));
 }
 
 export function compilerPayload(plan:Plan) {

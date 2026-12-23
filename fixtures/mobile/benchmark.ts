@@ -63,7 +63,7 @@ export function measure(parts:Fragment[]) {
   const nativeCalls=graph.edges.filter(e=>e.relation==="calls" && graph.items.get(e.from)?.name==="scaled_sample" &&
     graph.items.get(e.to)?.name==="double_sample");
   const ghidra=parts.some(p=>p.adapter==="native");
-  const ok=links.length===pairs.length && results.length===report.cases.length &&
+  const ok=links.length===pairs.length && events.length===pairs.length && results.length===report.cases.length &&
     (!ghidra || (native.length===1 && nativeCalls.length===1));
   return {ok,views:screens.length,controls:plan.coverage.components.planned,boundButtons:events.length,
     routes:links.length,cases:results.length,expectedCases:report.cases.length,callPairs:nativeCalls.length,
